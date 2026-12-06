@@ -16,7 +16,7 @@ const csp = (CSP) => ({
   transformIndexHtml: (html) => html.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${CSP}">\n<meta name="referrer" content="strict-origin-when-cross-origin">`),
 });
 // 한 페이지 앱(SPA): 없는 경로로 들어오면 GitHub Pages 가 404.html 을 주므로 index.html 을 복사해 둔다
-const spa404 = () => ({ name: 'spa-404', apply: 'build', closeBundle() { copyFileSync(resolve('dist/index.html'), resolve('dist/404.html')); } });
+const spa404 = () => ({ name: 'spa-404', apply: 'build', writeBundle() { try { copyFileSync(resolve('dist/index.html'), resolve('dist/404.html')); } catch { /* 첫 빌드에서 index.html 이 아직 없으면 넘어간다 */ } } });
 
 export default defineConfig(({ mode, command }) => {
   const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };

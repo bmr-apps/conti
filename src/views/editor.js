@@ -1,0 +1,605 @@
+// 콘티 편집기 — 곡 담기·순서·Key 이조·전환 멘트·AI 초안·공유
+import { S } from '../state.js';
+import { esc, ICON, openModal, closeModal, toast, fmtTime, dateInputValue, WORSHIP_TYPES } from '../ui.js';
+import { KEYS, chordSet, keyChangeLabel, stepKey } from '../keys.js';
+import {
+  getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
+  createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft,
+} from '../api.js';
+
+const E = { conti: null, items: [], songs: [], seq: 0 };
+
+export async function render(app, rawId, seq, alive) {
+  const id = Number(rawId);
+  if (!Number.isFinite(id)) { location.hash = '#/'; return; }
+  E.seq = seq;
+  const [conti, items] = await Promise.all([getConti(id), getItems(id)]);
+  E.conti = conti;
+  E.items = items;
+  if (!S.songs.length) S.songs = await listSongs();
+
+  app.innerHTML = `
+    <div class="wrap">
+      <div class="card editor-head">
+        <div class="title-row">
+          <a class="btn sm" href="#/">${ICON.list} 목록</a>
+          <input class="inp title-inp grow" id="c-title" maxlength="120" value="${esc(conti.title)}" aria-label="콘티 이름">
+          <span class="save-state" id="save-state">저장됨</span>
+        </div>
+        <div class="meta-grid">
+          <div class="field"><label for="c-date">예배 날짜</label><input class="inp" id="c-date" type="date" value="${dateInputValue(conti.service_date)}"></div>
+          <div class="field"><label for="c-type">예배 종류</label>
+            <select class="inp" id="c-type">${WORSHIP_TYPES.map((t) => `<option value="${esc(t)}"${t === conti.worship_type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+          <div class="field"><label for="c-leader">인도자</label><input class="inp" id="c-leader" maxlength="40" value="${esc(conti.leader ?? '')}"></div>
+          <div class="field"><label for="c-theme">주제·본문</label><input class="inp" id="c-theme" maxlength="160" value="${esc(conti.theme ?? '')}"></div>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="go-print">${ICON.print} 인쇄·PDF</button>
+          <button type="button" class="btn dark" id="go-stage">${ICON.play} 현장 모드</button>
+          <button type="button" class="btn" id="dup">${ICON.copy} 복제</button>
+          <button type="button" class="btn danger" id="del">${ICON.trash} 삭제</button>
+        </div>
+      </div>
+
+      <div class="editor-grid">
+        <div>
+          <div class="row">
+            <h3 class="page-title" id="items-title">순서</h3>
+            <span class="chip" id="items-count">0곡</span>
+          </div>
+          <div class="items" id="items"></div>
+          <div class="card add-song" id="add-song">
+            <div class="panel-head">
+              <h3>${ICON.plus} 곡 담기</h3>
+              <div class="row tight">
+                <input class="inp" id="pick-q" type="search" placeholder="보관함에서 찾기" aria-label="보관함 곡 검색">
+                <button type="button" class="btn sm" id="pick-new">새 곡으로 담기</button>
+              </div>
+            </div>
+            <div class="song-pick" id="pick-list"></div>
+          </div>
+          <div class="card add-song">
+            <h3>${ICON.list} 전체 진행 메모</h3>
+            <textarea class="inp" id="c-notes" rows="4" maxlength="3000" placeholder="예: 1곡 후 인사, 3곡 전에 기도, 마지막 곡은 다 함께">${esc(conti.notes ?? '')}</textarea>
+          </div>
+        </div>
+
+        <aside class="side">
+          <div class="card" id="share-card"></div>
+          <div class="card" id="ai-card"></div>
+          <div class="card">
+            <h3>${ICON.sun} Key 도우미</h3>
+            <p class="small muted">곡마다 − / + 로 반음을 옮기면 원키와 지금 키의 차이를 도수로 보여 줍니다. 아래 코드는 지금 키의 기본 코드입니다.</p>
+            <div id="key-help"></div>
+          </div>
+        </aside>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------- 저장
+  const stateEl = document.getElementById('save-state');
+  const pending = new Map();
+  let timer = null;
+  const setState = (t) => { if (stateEl) stateEl.textContent = t; };
+  const flush = async () => {
+    clearTimeout(timer); timer = null;
+    if (!pending.size) { setState('저장됨'); return; }
+    setState('저장 중…');
+    const list = [...pending.entries()];
+    pending.clear();
+    try {
+      for (const [key, job] of list) {
+        if (job.kind === 'conti') {
+          const row = await updateConti(E.conti.id, job.patch);
+          Object.assign(E.conti, row);
+        } else {
+          const row = await updateItem(job.id, job.patch);
+          const it = E.items.find((x) => x.id === job.id);
+          if (it) Object.assign(it, row);
+        }
+        void key;
+      }
+      setState(`저장됨 ${fmtTime(new Date().toISOString())}`);
+    } catch (e) {
+      setState('저장 실패');
+      toast(`저장하지 못했습니다: ${e.message}`, 'err');
+    }
+  };
+  const queue = (kind, id, patch) => {
+    const key = `${kind}:${id}`;
+    const prev = pending.get(key) ?? { kind, id, patch: {} };
+    prev.patch = { ...prev.patch, ...patch };
+    pending.set(key, prev);
+    setState('저장 중…');
+    clearTimeout(timer);
+    timer = setTimeout(flush, 650);
+  };
+  window.addEventListener('hashchange', () => { if (pending.size) flush(); }, { once: true });
+
+  // ---------------------------------------------------------------- 머리글 저장
+  const bindField = (el, key) => {
+    el.addEventListener('input', () => {
+      const v = el.value;
+      queue('conti', E.conti.id, { [key]: v === '' ? null : v });
+    });
+    el.addEventListener('change', () => flush());
+  };
+  bindField(document.getElementById('c-title'), 'title');
+  bindField(document.getElementById('c-date'), 'service_date');
+  bindField(document.getElementById('c-type'), 'worship_type');
+  bindField(document.getElementById('c-leader'), 'leader');
+  bindField(document.getElementById('c-theme'), 'theme');
+  bindField(document.getElementById('c-notes'), 'notes');
+
+  // ---------------------------------------------------------------- 동작 버튼
+  const go = async (hash) => { await flush(); location.hash = hash; };
+  document.getElementById('go-print').addEventListener('click', () => go(`#/conti/${id}/print`));
+  document.getElementById('go-stage').addEventListener('click', () => go(`#/conti/${id}/stage`));
+  document.getElementById('dup').addEventListener('click', async () => {
+    await flush();
+    try {
+      const copy = await duplicateConti(id);
+      toast('복제했습니다. 날짜와 순서를 고쳐 주세요.');
+      location.hash = `#/conti/${copy.id}`;
+    } catch (e) { toast(`복제하지 못했습니다: ${e.message}`, 'err'); }
+  });
+  document.getElementById('del').addEventListener('click', async () => {
+    if (!window.confirm(`'${E.conti.title}' 콘티를 지울까요? 되돌릴 수 없습니다.`)) return;
+    try {
+      await deleteConti(id);
+      toast('콘티를 지웠습니다.');
+      S.contis = S.contis.filter((c) => c.id !== id);
+      location.hash = '#/';
+    } catch (e) { toast(`지우지 못했습니다: ${e.message}`, 'err'); }
+  });
+
+  // ---------------------------------------------------------------- 순서·곡
+  const itemsEl = document.getElementById('items');
+  const countEl = document.getElementById('items-count');
+  const keyHelp = document.getElementById('key-help');
+  const songById = (songId) => S.songs.find((s) => s.id === songId) ?? null;
+
+  const paintItems = () => {
+    countEl.textContent = `${E.items.length}곡`;
+    if (!E.items.length) {
+      itemsEl.innerHTML = `<div class="card empty"><b>아직 담은 곡이 없습니다</b><p>아래 '곡 담기'에서 보관함의 곡을 고르거나, 새 곡으로 바로 담아 보세요.</p></div>`;
+      renderKeyHelp();
+      return;
+    }
+    itemsEl.innerHTML = E.items.map((it, i) => {
+      const song = songById(it.song_id);
+      const original = song?.default_key ?? null;
+      const key = it.song_key || original || '';
+      const diff = original && key ? keyChangeLabel(original, key) : '';
+      const chords = key ? chordSet(key) : [];
+      const keyOptions = [...new Set([...KEYS, key].filter(Boolean))];
+      return `
+        <article class="item card" data-id="${it.id}">
+          <div class="no">${i + 1}</div>
+          <div class="item-body">
+            <div class="item-top">
+              <input class="inp title-inp" data-f="title" maxlength="120" value="${esc(it.title)}" aria-label="${i + 1}번 곡 제목">
+              <div class="item-acts">
+                <button type="button" class="icon-btn" data-move="up" aria-label="위로" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button>
+                <button type="button" class="icon-btn" data-move="down" aria-label="아래로" ${i === E.items.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
+                <button type="button" class="icon-btn" data-remove aria-label="빼기">${ICON.trash}</button>
+              </div>
+            </div>
+            <div class="ctrl">
+              <div class="keybox">
+                <button type="button" data-key="-1" aria-label="반음 내리기">−</button>
+                <select data-f="song_key" aria-label="이 콘티에서의 키">
+                  <option value=""${key ? '' : ' selected'}>키 없음</option>
+                  ${keyOptions.map((k) => `<option value="${esc(k)}"${k === key ? ' selected' : ''}>${esc(k)}</option>`).join('')}
+                </select>
+                <button type="button" data-key="1" aria-label="반음 올리기">+</button>
+              </div>
+              <label class="small">BPM
+                <input class="inp bpm-inp" type="number" inputmode="numeric" min="20" max="300" data-f="bpm" value="${it.bpm ?? ''}">
+              </label>
+              <button type="button" class="btn sm" data-sheet>${ICON.image} 악보</button>
+              <span class="key-diff">${esc(diff)}</span>
+            </div>
+            ${chords.length ? `<div class="chordline" aria-label="지금 키의 기본 코드">
+              ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="눌러서 복사">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
+            </div>` : ''}
+            <textarea class="inp note-inp" data-f="transition_note" maxlength="1000" placeholder="전환 멘트·연주 지시 (예: 후렴 2번 반복 후 조용히 기도)">${esc(it.transition_note ?? '')}</textarea>
+            ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
+          </div>
+        </article>`;
+    }).join('');
+    renderKeyHelp();
+  };
+  paintItems();
+
+  itemsEl.addEventListener('input', (e) => {
+    const el = e.target.closest('[data-f]');
+    const card = e.target.closest('[data-id]');
+    if (!el || !card) return;
+    const it = E.items.find((x) => x.id === Number(card.dataset.id));
+    if (!it) return;
+    const f = el.dataset.f;
+    let v = el.value;
+    if (f === 'bpm') v = v === '' ? null : Math.max(20, Math.min(300, Math.round(Number(v))));
+    if (f === 'transition_note' || f === 'title') v = v === '' ? (f === 'title' ? '' : null) : v;
+    if (f === 'title' && !v) return;
+    it[f] = v;
+    queue('item', it.id, { [f]: v });
+    if (f === 'song_key') paintItems();
+    if (f === 'bpm') {
+      const diffEl = card.querySelector('.key-diff');
+      const song = songById(it.song_id);
+      if (diffEl) diffEl.textContent = song?.default_key && it.song_key ? keyChangeLabel(song.default_key, it.song_key) : '';
+    }
+  });
+  itemsEl.addEventListener('change', (e) => {
+    const el = e.target.closest('[data-f]');
+    if (el) flush();
+  });
+
+  itemsEl.addEventListener('click', async (e) => {
+    const card = e.target.closest('[data-id]');
+    if (!card) return;
+    const it = E.items.find((x) => x.id === Number(card.dataset.id));
+    if (!it) return;
+    const move = e.target.closest('[data-move]');
+    const keyBtn = e.target.closest('[data-key]');
+    const remove = e.target.closest('[data-remove]');
+    const chord = e.target.closest('[data-chord]');
+    const sheetOpen = e.target.closest('[data-sheet-open]');
+    const sheetBtn = e.target.closest('[data-sheet]');
+    const sheetClear = e.target.closest('[data-sheet-clear]');
+
+    if (move) {
+      const dir = move.dataset.move === 'up' ? -1 : 1;
+      const i = E.items.indexOf(it);
+      const j = i + dir;
+      if (j < 0 || j >= E.items.length) return;
+      [E.items[i], E.items[j]] = [E.items[j], E.items[i]];
+      paintItems();
+      try { await saveOrder(E.conti.id, E.items); toast('순서를 바꿨습니다.'); } catch (err) { toast(`순서를 저장하지 못했습니다: ${err.message}`, 'err'); }
+    } else if (keyBtn) {
+      const next = stepKey(it.song_key || songById(it.song_id)?.default_key || 'C', Number(keyBtn.dataset.key));
+      it.song_key = next;
+      queue('item', it.id, { song_key: next });
+      paintItems();
+    } else if (remove) {
+      if (!window.confirm(`'${it.title}'을(를) 이 콘티에서 뺄까요?`)) return;
+      try {
+        await deleteItem(it.id);
+        E.items = E.items.filter((x) => x.id !== it.id);
+        paintItems();
+        toast('콘티에서 뺐습니다.');
+      } catch (err) { toast(`빼지 못했습니다: ${err.message}`, 'err'); }
+    } else if (chord) {
+      const text = chord.dataset.chord;
+      try { await navigator.clipboard.writeText(text); toast(`${text} 를 복사했습니다.`); } catch { toast(text); }
+    } else if (sheetOpen) {
+      const url = await sheetUrl(it.sheet_path, 600);
+      if (!url) { toast('악보 주소를 만들지 못했습니다.', 'err'); return; }
+      if (it.sheet_mime === 'application/pdf') window.open(url, '_blank', 'noopener');
+      else openModal(`${it.title} 악보`, `<img src="${esc(url)}" alt="${esc(it.title)} 악보">`);
+    } else if (sheetBtn) {
+      pickSheet(it);
+    } else if (sheetClear) {
+      if (!window.confirm('이 콘티에서만 쓰는 악보를 뺄까요? (보관함 악보는 그대로 남습니다)')) return;
+      try {
+        await updateItem(it.id, { sheet_path: null, sheet_mime: null, sheet_share_url: null, sheet_share_exp: null });
+        Object.assign(it, { sheet_path: null, sheet_mime: null, sheet_share_url: null, sheet_share_exp: null });
+        paintItems();
+      } catch (err) { toast(err.message, 'err'); }
+    }
+  });
+
+  // ---------------------------------------------------------------- 곡 담기
+  const pickQ = document.getElementById('pick-q');
+  const pickList = document.getElementById('pick-list');
+  const paintPick = () => {
+    const q = pickQ.value.trim().toLowerCase();
+    const rows = S.songs
+      .filter((s) => !q || [s.title, s.artist, (s.tags ?? []).join(' ')].some((v) => String(v ?? '').toLowerCase().includes(q)))
+      .slice(0, 40);
+    if (!rows.length) {
+      pickList.innerHTML = `<p class="small muted">${S.songs.length ? '찾는 곡이 없습니다. \'새 곡으로 담기\'로 바로 넣을 수 있습니다.' : '보관함이 비어 있습니다. \'새 곡으로 담기\'로 첫 곡을 넣어 보세요.'}</p>`;
+      return;
+    }
+    pickList.innerHTML = rows.map((s) => `
+      <button type="button" data-add="${s.id}">
+        <span class="t">${esc(s.title)}</span>
+        <span class="m">${esc(s.default_key ?? '키?')}${s.bpm ? ` · ${s.bpm}` : ''}</span>
+        <span class="m">${esc(s.artist ?? '')}${(s.tags ?? []).length ? ` · ${esc((s.tags ?? []).join(', '))}` : ''}</span>
+      </button>`).join('');
+  };
+  paintPick();
+  pickQ.addEventListener('input', paintPick);
+  pickList.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-add]');
+    if (!b) return;
+    const song = S.songs.find((s) => String(s.id) === b.dataset.add);
+    if (!song) return;
+    b.disabled = true;
+    try {
+      const row = await addItem({
+        conti_id: E.conti.id,
+        song_id: song.id,
+        position: E.items.length,
+        title: song.title,
+        song_key: song.default_key ?? null,
+        bpm: song.bpm ?? null,
+        sheet_path: song.sheet_path ?? null,
+        sheet_mime: song.sheet_mime ?? null,
+        sheet_share_url: song.sheet_share_url ?? null,
+        sheet_share_exp: song.sheet_share_exp ?? null,
+      });
+      E.items.push(row);
+      paintItems();
+      toast(`'${song.title}'을(를) 담았습니다. (${E.items.length}번째)`);
+      b.disabled = false;
+      renderShare();
+    } catch (err) {
+      b.disabled = false;
+      toast(`담지 못했습니다: ${err.message}`, 'err');
+    }
+  });
+  document.getElementById('pick-new').addEventListener('click', () => newSongItem());
+
+  function newSongItem() {
+    openModal('새 곡으로 담기', `
+      <div class="field"><label for="ns-title">곡 제목 *</label><input class="inp" id="ns-title" maxlength="120" placeholder="예: 주의 길을 걸어가리"></div>
+      <div class="row">
+        <div class="field grow"><label for="ns-artist">아티스트</label><input class="inp" id="ns-artist" maxlength="80"></div>
+        <div class="field"><label for="ns-key">키</label><select class="inp" id="ns-key"><option value="">—</option>${KEYS.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
+        <div class="field"><label for="ns-bpm">BPM</label><input class="inp" id="ns-bpm" type="number" min="20" max="300"></div>
+      </div>
+      <p class="small muted">보관함에도 함께 저장됩니다. 악보는 저장한 뒤 곡 카드의 '악보'에서 올릴 수 있습니다.</p>
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="ns-add">곡 만들고 담기</button>`,
+      onMount(root) {
+        const btn = root.querySelector('#ns-add');
+        btn.addEventListener('click', async () => {
+          const title = root.querySelector('#ns-title').value.trim();
+          if (!title) { root.querySelector('#ns-title').focus(); return; }
+          btn.disabled = true;
+          try {
+            const song = await createSong({
+              title,
+              artist: root.querySelector('#ns-artist').value.trim() || null,
+              default_key: root.querySelector('#ns-key').value || null,
+              bpm: root.querySelector('#ns-bpm').value ? Math.round(Number(root.querySelector('#ns-bpm').value)) : null,
+            });
+            S.songs.push(song);
+            const row = await addItem({
+              conti_id: E.conti.id, song_id: song.id, position: E.items.length, title: song.title,
+              song_key: song.default_key, bpm: song.bpm,
+            });
+            E.items.push(row);
+            closeModal();
+            paintItems(); paintPick(); renderShare();
+            toast(`'${song.title}'을(를) 새로 만들고 담았습니다.`);
+          } catch (err) {
+            btn.disabled = false;
+            toast(`담지 못했습니다: ${err.message}`, 'err');
+          }
+        });
+      },
+    });
+  }
+
+  function pickSheet(it) {
+    openModal('악보 올리기', `
+      <p class="small">'${esc(it.title)}'에 쓸 악보를 올립니다. 보관함 악보와 별개로 이 콘티에서만 바뀝니다.</p>
+      <div class="field"><label for="ps-file">이미지(PNG·JPG·WebP) 또는 PDF, 10MB까지</label>
+        <input class="inp" id="ps-file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"></div>
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="ps-save">올리기</button>`,
+      onMount(root) {
+        const btn = root.querySelector('#ps-save');
+        btn.addEventListener('click', async () => {
+          const file = root.querySelector('#ps-file').files?.[0];
+          if (!file) { toast('파일을 골라 주세요.', 'err'); return; }
+          btn.disabled = true;
+          try {
+            const up = await uploadSheet(file, S.user);
+            const patch = { sheet_path: up.path, sheet_mime: up.mime, sheet_share_url: null, sheet_share_exp: null };
+            if (E.conti.is_shared) {
+              const s = await shareSheetUrl(up.path);
+              if (s) { patch.sheet_share_url = s.url; patch.sheet_share_exp = s.exp; }
+            }
+            await updateItem(it.id, patch);
+            Object.assign(it, patch);
+            closeModal();
+            paintItems(); renderShare();
+            toast('악보를 올렸습니다.');
+          } catch (err) {
+            btn.disabled = false;
+            toast(`올리지 못했습니다: ${err.message}`, 'err');
+          }
+        });
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- 공유
+  const shareCard = document.getElementById('share-card');
+  async function refreshShareSheets() {
+    const needs = E.items.filter((it) => it.sheet_path);
+    let ok = 0;
+    for (const it of needs) {
+      const exp = it.sheet_share_exp ? new Date(it.sheet_share_exp).getTime() : 0;
+      const pathChanged = it.sheet_share_url && !String(it.sheet_share_url).includes(encodeURIComponent(it.sheet_path)) && !String(it.sheet_share_url).includes(it.sheet_path);
+      if (it.sheet_share_url && exp > Date.now() + 86400_000 && !pathChanged) { ok += 1; continue; }
+      const s = await shareSheetUrl(it.sheet_path);
+      if (!s) continue;
+      try {
+        await updateItem(it.id, { sheet_share_url: s.url, sheet_share_exp: s.exp });
+        Object.assign(it, { sheet_share_url: s.url, sheet_share_exp: s.exp });
+        ok += 1;
+      } catch { /* 하나 실패해도 나머지는 계속 */ }
+    }
+    return { ok, total: needs.length };
+  }
+  function renderShare() {
+    const c = E.conti;
+    const hasSheet = E.items.filter((it) => it.sheet_path).length;
+    const visible = E.items.filter((it) => {
+      const exp = it.sheet_share_exp ? new Date(it.sheet_share_exp).getTime() : 0;
+      return it.sheet_path && it.sheet_share_url && exp > Date.now();
+    }).length;
+    shareCard.innerHTML = `
+      <h3>${ICON.share} 팀원 공유</h3>
+      <label class="switch"><input type="checkbox" id="sh-toggle" ${c.is_shared ? 'checked' : ''}> 공유 링크 켜기</label>
+      <p class="small muted">링크를 아는 사람은 로그인 없이 순서·Key·BPM·전환 멘트를 봅니다. 끄면 바로 닫힙니다.</p>
+      ${c.is_shared && c.share_token ? `
+        <div class="share-url" id="sh-url">${esc(shareUrl(c.share_token))}</div>
+        <div class="row tight">
+          <button type="button" class="btn sm primary" id="sh-copy">${ICON.link} 링크 복사</button>
+          <a class="btn sm" href="#/share/${esc(c.share_token)}" target="_blank" rel="noopener">미리 보기</a>
+        </div>
+        ${hasSheet ? `<div class="row tight">
+          <span class="small muted">악보 ${visible}/${hasSheet}개 표시</span>
+          <button type="button" class="btn sm" id="sh-refresh">악보 링크 갱신</button>
+        </div>` : ''}
+      ` : ''}`;
+    shareCard.querySelector('#sh-toggle')?.addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      e.target.disabled = true;
+      try {
+        const token = E.conti.share_token || newShareToken();
+        const row = await updateConti(E.conti.id, { is_shared: on, share_token: token });
+        Object.assign(E.conti, row);
+        if (on) {
+          toast('공유를 켰습니다. 악보 링크를 준비하는 중…');
+          const r = await refreshShareSheets();
+          toast(r.total ? `공유 켜짐 · 악보 ${r.ok}/${r.total}개 준비` : '공유를 켰습니다.');
+        } else {
+          toast('공유를 껐습니다. 링크가 더 이상 열리지 않습니다.');
+        }
+        renderShare();
+      } catch (err) {
+        e.target.disabled = false;
+        e.target.checked = !on;
+        toast(`공유 설정을 바꾸지 못했습니다: ${err.message}`, 'err');
+      }
+    });
+    shareCard.querySelector('#sh-copy')?.addEventListener('click', async () => {
+      const url = shareUrl(E.conti.share_token);
+      try { await navigator.clipboard.writeText(url); toast('공유 링크를 복사했습니다.'); } catch { toast(url); }
+    });
+    shareCard.querySelector('#sh-refresh')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      const r = await refreshShareSheets();
+      e.target.disabled = false;
+      toast(`악보 링크 ${r.ok}/${r.total}개를 준비했습니다.`);
+      renderShare();
+    });
+  }
+  renderShare();
+
+  // ---------------------------------------------------------------- AI 초안
+  const aiCard = document.getElementById('ai-card');
+  let lastDraft = null;
+  aiCard.innerHTML = `
+    <h3>${ICON.spark} AI 선곡 초안</h3>
+    <div class="field"><label for="ai-theme">예배 주제·본문 *</label>
+      <input class="inp" id="ai-theme" maxlength="200" value="${esc([conti.theme, conti.title].filter(Boolean).join(' · '))}" placeholder="예: 새학기 시작 채플, 감사와 도전"></div>
+    <div class="row">
+      <div class="field grow"><label for="ai-mood">분위기</label><input class="inp" id="ai-mood" maxlength="60" placeholder="차분하고 따뜻하게"></div>
+      <div class="field"><label for="ai-min">소요(분)</label><input class="inp bpm-inp" id="ai-min" type="number" min="5" max="120" value="20"></div>
+      <div class="field"><label for="ai-count">곡 수</label><input class="inp bpm-inp" id="ai-count" type="number" min="1" max="10" value="4"></div>
+    </div>
+    <button type="button" class="btn primary" id="ai-run">${ICON.spark} 초안 받기</button>
+    <div id="ai-out"></div>`;
+  const aiOut = aiCard.querySelector('#ai-out');
+  aiCard.querySelector('#ai-run').addEventListener('click', async (e) => {
+    const theme = aiCard.querySelector('#ai-theme').value.trim();
+    if (theme.length < 2) { aiCard.querySelector('#ai-theme').focus(); toast('주제를 적어 주세요.', 'err'); return; }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = '초안 만드는 중… (10~30초)';
+    aiOut.innerHTML = '';
+    try {
+      const res = await aiDraft({
+        theme,
+        mood: aiCard.querySelector('#ai-mood').value.trim(),
+        minutes: Number(aiCard.querySelector('#ai-min').value) || null,
+        count: Number(aiCard.querySelector('#ai-count').value) || null,
+        library: S.songs.slice(0, 200).map((s) => ({ title: s.title, artist: s.artist, key: s.default_key, bpm: s.bpm, tags: s.tags })),
+      });
+      lastDraft = res.draft;
+      aiOut.innerHTML = `
+        <div class="ai-result">
+          ${res.draft.items.map((it, i) => `
+            <div class="ai-item">
+              <label><input type="checkbox" checked data-pick="${i}">
+                <span><span class="t">${esc(it.title)}</span> <span class="chip yellow">${esc(it.key || '키?')}</span> ${it.bpm ? `<span class="small">${it.bpm} BPM</span>` : ''}
+                ${it.artist ? `<span class="small muted">· ${esc(it.artist)}</span>` : ''}</span>
+              </label>
+              ${it.reason ? `<div class="why">${esc(it.reason)}</div>` : ''}
+              ${it.transition ? `<div class="tr">→ ${esc(it.transition)}</div>` : ''}
+            </div>`).join('')}
+          ${res.draft.notes ? `<p class="small muted">${esc(res.draft.notes)}</p>` : ''}
+          <button type="button" class="btn ok" id="ai-apply">선택한 곡 콘티에 넣기</button>
+          <span class="small muted">${esc(res.model || '')}</span>
+        </div>`;
+      aiOut.querySelector('#ai-apply').addEventListener('click', applyDraft);
+    } catch (err) {
+      aiOut.innerHTML = `<p class="small">${esc(err.message)}</p>`;
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  });
+
+  async function applyDraft() {
+    if (!lastDraft) return;
+    const picks = [...aiOut.querySelectorAll('[data-pick]')].filter((x) => x.checked).map((x) => Number(x.dataset.pick));
+    if (!picks.length) { toast('넣을 곡을 골라 주세요.', 'err'); return; }
+    const btn = aiOut.querySelector('#ai-apply');
+    btn.disabled = true;
+    let added = 0;
+    try {
+      for (const i of picks) {
+        const d = lastDraft.items[i];
+        const match = S.songs.find((s) => s.title.trim().toLowerCase() === String(d.title).trim().toLowerCase());
+        const row = await addItem({
+          conti_id: E.conti.id,
+          song_id: match?.id ?? null,
+          position: E.items.length,
+          title: match?.title ?? d.title,
+          song_key: match?.default_key ?? (d.key || null),
+          bpm: match?.bpm ?? d.bpm ?? null,
+          transition_note: [d.transition, d.reason ? `(선곡 이유: ${d.reason})` : ''].filter(Boolean).join('\n') || null,
+          sheet_path: match?.sheet_path ?? null,
+          sheet_mime: match?.sheet_mime ?? null,
+          sheet_share_url: match?.sheet_share_url ?? null,
+          sheet_share_exp: match?.sheet_share_exp ?? null,
+        });
+        E.items.push(row);
+        added += 1;
+      }
+      paintItems(); renderShare();
+      toast(`${added}곡을 콘티에 넣었습니다. 순서와 Key를 확인해 주세요.`);
+      btn.textContent = '콘티에 넣었습니다';
+    } catch (err) {
+      btn.disabled = false;
+      toast(`넣지 못했습니다: ${err.message}`, 'err');
+    }
+  }
+
+  // ---------------------------------------------------------------- Key 도우미
+  function renderKeyHelp() {
+    const first = E.items.find((it) => it.song_key);
+    const key = first?.song_key || 'G';
+    const rows = chordSet(key);
+    keyHelp.innerHTML = `
+      <p class="small"><b>${esc(key)}</b> 기준 코드</p>
+      <div class="chordline">${rows.map((c) => `<button type="button" data-help-chord="${esc(c.chord)}">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}</div>
+      <p class="small muted">곡 카드의 − / + 는 반음씩 옮깁니다. 원키가 있으면 차이를 도수(장2도 등)로 보여 줍니다.</p>`;
+    keyHelp.querySelectorAll('[data-help-chord]').forEach((b) => b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.helpChord); toast(`${b.dataset.helpChord} 복사`); } catch { toast(b.dataset.helpChord); }
+    }));
+  }
+  renderKeyHelp();
+}
