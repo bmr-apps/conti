@@ -1,0 +1,12 @@
+{
+  "slug": "conti",
+  "name": "별무리 찬양 콘티",
+  "schema": "conti",
+  "db_role": "conti_dev",
+  "bucket": "conti",
+  "function": "conti-fn",
+  "secret_prefix": "CONTI_",
+  "supabase_ref": "psupfmarnyxontorftio",
+  "url": "https://apps.bmrschool.net/conti/",
+  "template": "bmr-app-templates v2"
+}
