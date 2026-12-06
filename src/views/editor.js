@@ -8,7 +8,8 @@ import {
 } from '../youtube.js';
 import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
-  createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
+  createSong, updateSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
+  syncSongSheetToItems,
 } from '../api.js';
 
 const E = { conti: null, items: [], songs: [], seq: 0, folds: new Set() };
@@ -178,6 +179,13 @@ export async function render(app, rawId, seq, alive) {
   const formTableEl = document.getElementById('form-table');
   const keyHelp = document.getElementById('key-help');
   const songById = (songId) => S.songs.find((s) => s.id === songId) ?? null;
+  // 보관함에 저장된 공유 주소가 지금 악보 파일의 것일 때만 그대로 쓴다(악보를 바꿔 낡은 주소가 남는 것 방지)
+  const shareOfSong = (song) => {
+    const u = song?.sheet_share_url ? decodeURIComponent(String(song.sheet_share_url)) : '';
+    return u && song?.sheet_path && u.includes(song.sheet_path)
+      ? { url: song.sheet_share_url, exp: song.sheet_share_exp ?? null }
+      : { url: null, exp: null };
+  };
   // 화면에 보여 줄 때의 키 (콘티에서 고른 키 → 곡의 기본 키)
   const keyOf = (it) => it.song_key || songById(it.song_id)?.default_key || '';
   const viewItem = (it) => ({ ...it, song_key: keyOf(it) });
@@ -231,6 +239,12 @@ export async function render(app, rawId, seq, alive) {
                 <button type="button" class="form-del" data-form-del>← 지우기</button>
                 <button type="button" class="form-reset" data-form-reset>초기화</button>
               </div>
+              <div class="row tight form-save-row">
+                ${it.song_id
+                  ? `<button type="button" class="btn sm" data-form-save title="지금 송폼을 곡 보관함의 기본 송폼으로 저장합니다">${ICON.book} 보관함에 송폼 저장</button>`
+                  : `<span class="small muted">보관함 곡이 아니라 기본 송폼을 저장할 곳이 없습니다.</span>`}
+                <span class="small muted" data-form-saved aria-live="polite">${esc(song?.default_song_form ? `보관함: ${song.default_song_form}` : '')}</span>
+              </div>
             </div>
             <div class="ctrl">
               <div class="keybox">
@@ -269,7 +283,7 @@ export async function render(app, rawId, seq, alive) {
                     ? `<a class="yt-open small" href="${esc(safeHttpUrl(it.youtube_url))}" target="_blank" rel="noopener noreferrer">▶ 참고 영상 열기</a>`
                     : `<span class="small muted">영상을 넣으면 팀원 공유 화면에도 ‘▶ 참고 영상’으로 보입니다.</span>`}
                 </div>
-                ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
+                ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}${it.song_id ? ` · ${it.sheet_sync === false ? '이 콘티만' : '보관함 연동'}` : ''}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button>${it.song_id && it.sheet_sync === false && song?.sheet_path ? '<button type="button" class="btn sm" data-sheet-link title="곡 보관함 악보를 이 콘티에도 씁니다">보관함 악보 쓰기</button>' : ''}<button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
               </div>
             </details>
           </div>
@@ -365,6 +379,29 @@ export async function render(app, rawId, seq, alive) {
     const formChip = e.target.closest('[data-form-chip]');
     const formDel = e.target.closest('[data-form-del]');
     const formReset = e.target.closest('[data-form-reset]');
+    const formSave = e.target.closest('[data-form-save]');
+    const sheetLink = e.target.closest('[data-sheet-link]');
+
+    if (formSave) {
+      // 지금 입력한 송폼을 곡 보관함의 기본 송폼으로 저장 — 다음 콘티에 담을 때 자동으로 들어간다
+      const song = songById(it.song_id);
+      if (!song) { toast('보관함에 저장된 곡이 아니라 송폼을 저장할 곳이 없습니다.', 'err'); return; }
+      const form = normalizeForm(it.song_form);
+      formSave.disabled = true;
+      try {
+        const row = await updateSong(song.id, { default_song_form: form || null });
+        const i = S.songs.findIndex((s) => s.id === row.id);
+        if (i >= 0) S.songs[i] = row;
+        const note = card.querySelector('[data-form-saved]');
+        if (note) note.textContent = form ? `보관함: ${form}` : '보관함 송폼을 비웠습니다';
+        toast(form ? `'${song.title}' 기본 송폼을 보관함에 저장했습니다.` : `'${song.title}' 보관함 송폼을 비웠습니다.`);
+      } catch (err) {
+        toast(`송폼을 저장하지 못했습니다: ${err.message}`, 'err');
+      } finally {
+        formSave.disabled = false;
+      }
+      return;
+    }
 
     if (formChip || formDel || formReset) {
       const input = card.querySelector('input[data-f="song_form"]');
@@ -435,6 +472,24 @@ export async function render(app, rawId, seq, alive) {
           paintItems();
         },
       });
+    } else if (sheetLink) {
+      // 이 콘티만의 악보를 버리고 곡 보관함 악보와 다시 연동한다
+      const song = songById(it.song_id);
+      if (!song?.sheet_path) return;
+      try {
+        const patch = {
+          sheet_path: song.sheet_path, sheet_mime: song.sheet_mime ?? null, sheet_sync: true,
+          sheet_share_url: null, sheet_share_exp: null,
+        };
+        if (E.conti.is_shared) {
+          const s = await shareSheetUrl(song.sheet_path);
+          if (s) { patch.sheet_share_url = s.url; patch.sheet_share_exp = s.exp; }
+        }
+        await updateItem(it.id, patch);
+        Object.assign(it, patch);
+        paintItems(); renderShare();
+        toast('보관함 악보로 맞췄습니다.');
+      } catch (err) { toast(err.message, 'err'); }
     } else if (sheetClear) {
       if (!window.confirm('이 콘티에서만 쓰는 악보를 뺄까요? (보관함 악보는 그대로 남습니다)')) return;
       try {
@@ -480,16 +535,18 @@ export async function render(app, rawId, seq, alive) {
         title: song.title,
         song_key: song.default_key ?? null,
         bpm: song.bpm ?? null,
+        song_form: song.default_song_form ?? null,
         youtube_url: song.youtube_url ?? null,
         sheet_path: song.sheet_path ?? null,
         sheet_mime: song.sheet_mime ?? null,
-        sheet_share_url: song.sheet_share_url ?? null,
-        sheet_share_exp: song.sheet_share_exp ?? null,
+        sheet_sync: true,
+        sheet_share_url: shareOfSong(song).url,
+        sheet_share_exp: shareOfSong(song).exp,
       });
       E.items.push(row);
       await attachShareSheet(row);
       paintItems();
-      toast(`'${song.title}'을(를) 담았습니다. (${E.items.length}번째)`);
+      toast(`'${song.title}'을(를) 담았습니다. (${E.items.length}번째)${song.default_song_form ? ' 보관함 송폼도 채웠습니다.' : ''}`);
       b.disabled = false;
       renderShare();
     } catch (err) {
@@ -507,6 +564,14 @@ export async function render(app, rawId, seq, alive) {
         <div class="field"><label for="ns-key">키</label><select class="inp" id="ns-key"><option value="">—</option>${KEYS.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
         <div class="field"><label for="ns-bpm">BPM</label><input class="inp" id="ns-bpm" type="number" min="20" max="300"></div>
       </div>
+      <div class="field"><label for="ns-form">기본 송폼 <span class="small muted">(선택 — 보관함에도 저장)</span></label>
+        <input class="inp form-inp" id="ns-form" maxlength="200" autocomplete="off" spellcheck="false" placeholder="예: INTRO - V1 - V2 - C - V3 - C*2 - OUTRO">
+        <div class="chips form-chips" id="ns-form-chips" role="group" aria-label="송폼 빠른 버튼">
+          ${FORM_CHIPS.map((c) => `<button type="button" data-ns-chip="${esc(c)}">${esc(c)}</button>`).join('')}
+          <button type="button" class="form-del" data-ns-del>← 지우기</button>
+          <button type="button" class="form-reset" data-ns-reset>초기화</button>
+        </div>
+      </div>
       <div class="field"><label for="ns-youtube">참고 유튜브 링크 <span class="small muted">(선택)</span></label>
         <input class="inp" id="ns-youtube" maxlength="500" placeholder="https://www.youtube.com/watch?v=…">
         <div class="row tight">
@@ -522,6 +587,16 @@ export async function render(app, rawId, seq, alive) {
         const artistEl = root.querySelector('#ns-artist');
         const keyEl = root.querySelector('#ns-key');
         const bpmEl = root.querySelector('#ns-bpm');
+        const formEl = root.querySelector('#ns-form');
+        // 빠른 버튼으로 송폼 조립
+        root.querySelector('#ns-form-chips')?.addEventListener('click', (ev) => {
+          const chip = ev.target.closest('[data-ns-chip]');
+          const del = ev.target.closest('[data-ns-del]');
+          const reset = ev.target.closest('[data-ns-reset]');
+          if (!chip && !del && !reset) return;
+          formEl.value = reset ? '' : del ? removeLast(formEl.value) : addToken(formEl.value, chip.dataset.nsChip);
+        });
+        formEl?.addEventListener('change', () => { formEl.value = normalizeForm(formEl.value); });
         const ytInput = root.querySelector('#ns-youtube');
         let extra = { tags: [], lyrics: null }; // AI가 찾은 태그·가사는 보관함에 함께 저장한다
         const aiBtn = root.querySelector('#ns-ai-fill');
@@ -558,6 +633,7 @@ export async function render(app, rawId, seq, alive) {
           const title = titleEl.value.trim();
           if (!title) { titleEl.focus(); return; }
           const ytUrl = normalizeYoutubeUrl(ytInput.value);
+          const form = normalizeForm(formEl?.value ?? '');
           btn.disabled = true;
           try {
             const song = await createSong({
@@ -565,6 +641,7 @@ export async function render(app, rawId, seq, alive) {
               artist: artistEl.value.trim() || null,
               default_key: keyEl.value || null,
               bpm: bpmEl.value ? Math.round(Number(bpmEl.value)) : null,
+              default_song_form: form || null,
               youtube_url: ytUrl && safeHttpUrl(ytUrl) ? ytUrl : null,
               tags: extra.tags,
               lyrics: extra.lyrics,
@@ -572,7 +649,8 @@ export async function render(app, rawId, seq, alive) {
             S.songs.push(song);
             const row = await addItem({
               conti_id: E.conti.id, song_id: song.id, position: E.items.length, title: song.title,
-              song_key: song.default_key, bpm: song.bpm, youtube_url: song.youtube_url,
+              song_key: song.default_key, bpm: song.bpm, song_form: form || null, youtube_url: song.youtube_url,
+              sheet_sync: true,
             });
             E.items.push(row);
             await attachShareSheet(row);
@@ -589,8 +667,10 @@ export async function render(app, rawId, seq, alive) {
   }
 
   function pickSheet(it) {
+    const song = songById(it.song_id);
+    const canSync = Boolean(song);
     openModal('악보 올리기', `
-      <p class="small">'${esc(it.title)}'에 쓸 악보를 올립니다. 보관함 악보와 별개로 이 콘티에서만 바뀝니다.</p>
+      <p class="small">'${esc(it.title)}'에 쓸 악보를 올립니다.${canSync ? ' 아래를 켜 두면 곡 보관함의 기본 악보까지 함께 바뀝니다.' : ''}</p>
       <div class="paste-zone" data-paste-zone tabindex="0" role="button" aria-label="클립보드 이미지 붙여넣기">
         <b>📋 악보 이미지 붙여넣기</b>
         <span class="small">악보를 캡처한 뒤 이 창에서 <b>Ctrl+V</b> — 붙여넣으면 바로 올라갑니다.</span>
@@ -598,12 +678,15 @@ export async function render(app, rawId, seq, alive) {
       </div>
       <div class="field"><label for="ps-file">이미지(PNG·JPG·WebP) 또는 PDF, 10MB까지</label>
         <input class="inp" id="ps-file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"></div>
+      ${canSync ? `<label class="switch" for="ps-sync"><input type="checkbox" id="ps-sync" checked> 곡 보관함 기본 악보에도 함께 저장</label>
+        <p class="small muted">이 곡이 담긴 다른 콘티의 연동된 악보도 함께 바뀝니다. 끄면 이 콘티에서만 쓰는 악보가 됩니다.</p>` : ''}
     `, {
       footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="ps-save">올리기</button>`,
       onMount(root) {
         const btn = root.querySelector('#ps-save');
         const note = root.querySelector('#ps-note');
         const fileEl = root.querySelector('#ps-file');
+        const syncEl = root.querySelector('#ps-sync');
         root.querySelector('[data-paste-zone]')?.addEventListener('click', () => fileEl.click());
         let busy = false;
         const apply = async (file) => {
@@ -613,16 +696,33 @@ export async function render(app, rawId, seq, alive) {
           if (note) note.textContent = `${file.name} 올리는 중…`;
           try {
             const up = await uploadSheet(file, S.user);
-            const patch = { sheet_path: up.path, sheet_mime: up.mime, sheet_share_url: null, sheet_share_exp: null };
+            const syncOn = Boolean(syncEl?.checked && song);
+            const patch = {
+              sheet_path: up.path, sheet_mime: up.mime, sheet_sync: syncOn,
+              sheet_share_url: null, sheet_share_exp: null,
+            };
             if (E.conti.is_shared) {
               const s = await shareSheetUrl(up.path);
               if (s) { patch.sheet_share_url = s.url; patch.sheet_share_exp = s.exp; }
             }
             await updateItem(it.id, patch);
             Object.assign(it, patch);
+            let others = 0;
+            if (syncOn) {
+              // 보관함 기본 악보도 바뀐다 → 이 곡이 담긴 다른 콘티의 연동 악보도 맞춘다
+              const row = await updateSong(song.id, {
+                sheet_path: up.path, sheet_mime: up.mime, sheet_name: up.name,
+                sheet_share_url: null, sheet_share_exp: null,
+              });
+              const i = S.songs.findIndex((s) => s.id === row.id);
+              if (i >= 0) S.songs[i] = row;
+              others = await syncSongSheetToItems(song.id, { path: up.path, mime: up.mime }, { exceptItemId: it.id });
+            }
             closeModal();
             paintItems(); renderShare();
-            toast('악보를 올렸습니다.');
+            toast(syncOn
+              ? `악보를 올렸습니다. 곡 보관함 기본 악보도 함께 바뀌었습니다.${others ? ` 다른 콘티 ${others}곳도 맞췄습니다.` : ''}`
+              : (canSync ? '이 콘티에서만 쓰는 악보로 올렸습니다.' : '악보를 올렸습니다.'));
           } catch (err) {
             busy = false;
             btn.disabled = false;
@@ -803,12 +903,13 @@ export async function render(app, rawId, seq, alive) {
           title: match?.title ?? d.title,
           song_key: match?.default_key ?? (d.key || null),
           bpm: match?.bpm ?? d.bpm ?? null,
-          song_form: d.song_form ? normalizeForm(d.song_form) : null,
+          song_form: d.song_form ? normalizeForm(d.song_form) : (match?.default_song_form ?? null),
           transition_note: [d.transition, d.reason ? `(선곡 이유: ${d.reason})` : ''].filter(Boolean).join('\n') || null,
           sheet_path: match?.sheet_path ?? null,
           sheet_mime: match?.sheet_mime ?? null,
-          sheet_share_url: match?.sheet_share_url ?? null,
-          sheet_share_exp: match?.sheet_share_exp ?? null,
+          sheet_sync: true,
+          sheet_share_url: shareOfSong(match).url,
+          sheet_share_exp: shareOfSong(match).exp,
           youtube_url: d.youtube_url || match?.youtube_url || null,
         });
         E.items.push(row);

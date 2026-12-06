@@ -1,8 +1,9 @@
 // 곡 보관함 — 자주 부르는 찬양을 Key·BPM·태그·가사·악보와 함께 저장한다
 import { S } from '../state.js';
 import { esc, ICON, openModal, closeModal, toast } from '../ui.js';
-import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES, youtubeSearch, youtubeAnalyze } from '../api.js';
+import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES, youtubeSearch, youtubeAnalyze, syncSongSheetToItems } from '../api.js';
 import { KEYS } from '../keys.js';
+import { FORM_CHIPS, addToken, removeLast, normalizeForm } from '../songform.js';
 import {
   normalizeYoutubeUrl, safeHttpUrl, mountSheetPaste, sheetSearchUrl, ytSearchUrl,
 } from '../youtube.js';
@@ -70,6 +71,7 @@ export async function render(app) {
             ${s.bpm ? `<span>${s.bpm} BPM</span>` : ''}
             ${s.artist ? `<span>· ${esc(s.artist)}</span>` : ''}
           </div>
+          ${s.default_song_form ? `<div class="form-mini"><b>송폼</b> ${esc(s.default_song_form)}</div>` : ''}
           ${(s.tags ?? []).length ? `<div>${(s.tags ?? []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
           ${s.lyrics ? `<p class="lyric">${esc(s.lyrics)}</p>` : ''}
           <div class="acts">
@@ -150,6 +152,15 @@ function songForm(song) {
     </div>
     <div class="field"><label for="sf-tags">태그 (쉼표로 구분)</label>
       <input class="inp" id="sf-tags" maxlength="120" value="${esc(tagText)}" placeholder="예: 채플, 감사, 새학기"></div>
+    <div class="field"><label for="sf-form">기본 송폼</label>
+      <input class="inp form-inp" id="sf-form" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(song?.default_song_form ?? '')}" placeholder="예: INTRO - V1 - V2 - C - V3 - C*2 - OUTRO">
+      <div class="chips form-chips" id="sf-form-chips" role="group" aria-label="송폼 빠른 버튼">
+        ${FORM_CHIPS.map((c) => `<button type="button" data-sf-chip="${esc(c)}">${esc(c)}</button>`).join('')}
+        <button type="button" class="form-del" data-sf-del>← 지우기</button>
+        <button type="button" class="form-reset" data-sf-reset>초기화</button>
+      </div>
+      <span class="small muted">여기에 적어 둔 송폼은 콘티에 이 곡을 담을 때 송폼 칸에 자동으로 들어갑니다.</span>
+    </div>
     <div class="field"><label for="sf-youtube">참고 유튜브 링크</label>
       <input class="inp" id="sf-youtube" maxlength="500" value="${esc(song?.youtube_url ?? '')}" placeholder="https://www.youtube.com/watch?v=…">
       <div class="row tight">
@@ -180,6 +191,7 @@ function songForm(song) {
       const pasteNote = root.querySelector('#sf-paste-note');
       const titleEl = root.querySelector('#sf-title');
       const keyEl = root.querySelector('#sf-key');
+      const formEl = root.querySelector('#sf-form');
       const sheetFind = root.querySelector('#sf-sheet-find');
       const ytInput = root.querySelector('#sf-youtube');
       const aiBtn = root.querySelector('#sf-ai-fill');
@@ -193,6 +205,16 @@ function songForm(song) {
       keyEl.addEventListener('change', refreshSheetHref);
 
       root.querySelector('[data-paste-zone]')?.addEventListener('click', () => file.click());
+
+      // 송폼 빠른 버튼 — 칩을 누르면 ' - ' 로 이어 붙이고, *2·(BREAK) 는 직전 항목에 붙인다
+      root.querySelector('#sf-form-chips')?.addEventListener('click', (ev) => {
+        const chip = ev.target.closest('[data-sf-chip]');
+        const del = ev.target.closest('[data-sf-del]');
+        const reset = ev.target.closest('[data-sf-reset]');
+        if (!chip && !del && !reset) return;
+        formEl.value = reset ? '' : del ? removeLast(formEl.value) : addToken(formEl.value, chip.dataset.sfChip);
+      });
+      formEl?.addEventListener('change', () => { formEl.value = normalizeForm(formEl.value); });
 
       // 유튜브 링크 → AI가 읽은 곡 정보로 빈 칸 채우기 (이미 적은 칸은 그대로)
       aiBtn.addEventListener('click', async () => {
@@ -308,6 +330,7 @@ function songForm(song) {
           default_key: keyEl.value || null,
           bpm,
           tags,
+          default_song_form: normalizeForm(formEl.value) || null,
           youtube_url: youtube_url && safeHttpUrl(youtube_url) ? youtube_url : null,
           lyrics: root.querySelector('#sf-lyrics').value.trim() || null,
         };
@@ -316,12 +339,17 @@ function songForm(song) {
           const picked = file.files?.[0] ?? pastedFile;
           if (picked) {
             const up = await uploadSheet(picked, S.user);
-            Object.assign(patch, { sheet_path: up.path, sheet_mime: up.mime, sheet_name: up.name });
+            Object.assign(patch, { sheet_path: up.path, sheet_mime: up.mime, sheet_name: up.name, sheet_share_url: null, sheet_share_exp: null });
           }
           let row;
           if (isEdit) {
             row = await updateSong(song.id, patch);
-            if (picked && song.sheet_path && song.sheet_path !== row.sheet_path) deleteSheet(song.sheet_path).catch(() => {});
+            if (picked && song.sheet_path && song.sheet_path !== row.sheet_path) {
+              // 이 곡이 담긴 콘티의 연동된 악보도 같은 파일로 맞춘다
+              const synced = await syncSongSheetToItems(row.id, { path: row.sheet_path, mime: row.sheet_mime }).catch(() => 0);
+              if (synced) toast(`콘티 ${synced}곳의 악보도 함께 바꿨습니다.`);
+              deleteSheet(song.sheet_path).catch(() => {});
+            }
           } else {
             row = await createSong(patch);
           }

@@ -337,6 +337,9 @@ button.ftab-row:hover { background: #fffbe0; }
 .form-builder { display: grid; gap: 6px; }
 .form-inp { font-weight: 850; font-size: 14px; letter-spacing: .01em; }
 .form-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.form-save-row { align-items: center; }
+.form-mini { font-size: 11.5px; font-weight: 750; color: var(--muted); border-left: 3px solid var(--cyan); padding-left: 6px; overflow-wrap: anywhere; }
+.form-mini b { color: var(--ink); }
 .form-chips button { border: 1.5px solid var(--line); background: #fff; font-weight: 850; font-size: 11.5px; padding: 2px 7px; cursor: pointer; }
 .form-chips button:hover { background: var(--yellow); }
 .form-chips .form-del { background: var(--paper); }
@@ -380,12 +383,12 @@ button.ftab-row:hover { background: #fffbe0; }
 .print-tip { text-align: center; margin-top: 16px; }
 .pp { display: grid; gap: 18px; justify-items: center; }
 .pp-page {
-  width: 100%; max-width: 210mm; aspect-ratio: 210 / 297; overflow: hidden;
+  width: 100%; max-width: 210mm; box-sizing: border-box; aspect-ratio: 210 / 297; overflow: hidden;
   background: #fff; border: 2px solid var(--line); box-shadow: 6px 6px 0 var(--line);
   padding: 10mm 9mm 6mm; display: flex; flex-direction: column; gap: 5mm;
 }
-.pp-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-.pp-sheet { width: 100%; height: 100%; object-fit: contain; }
+.pp-body { width: 100%; flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pp-sheet { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .pp-foot { font-size: 10px; font-weight: 700; color: var(--muted); text-align: right; }
 .pp-fallback { display: grid; gap: 8px; text-align: center; justify-items: center; width: 100%; }
 .pp-fallback h2 { font-size: clamp(22px, 3.4vw, 34px); font-weight: 900; }
@@ -454,7 +457,7 @@ button.ftab-row:hover { background: #fffbe0; }
 }
 
 /* ------------------------------------------------------------ 인쇄 (A4 · 1곡 1페이지) */
-@page { size: A4 portrait; margin: 10mm; }
+@page { size: A4 portrait; margin: 6mm; }
 @media print {
   body { background: #fff !important; display: block; }
   .top, .foot, .no-print, #toast, #modal-root, .install, .stage, .share-top, .share-note, .share-summary { display: none !important; }
@@ -469,10 +472,10 @@ button.ftab-row:hover { background: #fffbe0; }
   .shared-song img.sheet { max-height: 120mm; }
   a { text-decoration: none; color: #000; }
 
-  /* 콘티표 — 페이지마다 맨 위에 다시 */
-  .ftable { border: 1.5px dashed #000; padding: 2mm 2.5mm; }
-  .ftab-title { font-size: 11pt; padding: 0 0 1.5mm; margin-bottom: 1mm; }
-  .ftab-row { font-size: 9.5pt; padding: 1mm 0; break-inside: avoid; background: transparent !important; }
+  /* 콘티표 — 페이지마다 맨 위에 다시. 페이지별 폭이 달라지지 않도록 100%로 고정한다 */
+  .ftable { width: 100%; box-sizing: border-box; border: 1.5px dashed #000; padding: 1.4mm 2mm; }
+  .ftab-title { font-size: 10pt; padding: 0 0 1mm; margin-bottom: .8mm; }
+  .ftab-row { font-size: 8.6pt; padding: .6mm 0; break-inside: avoid; background: transparent !important; }
   .ftab-row.on { background: transparent !important; }
   .fl-key { color: #0a55a8; }
 
@@ -480,12 +483,20 @@ button.ftab-row:hover { background: #fffbe0; }
   .pp { display: block; }
   #app, #app:focus, #app:focus-visible { outline: 0 !important; }
   .pp-page {
-    width: auto; max-width: none; aspect-ratio: auto; overflow: visible;
-    height: 275mm; break-after: page; page-break-after: always;
-    border: 0; box-shadow: none; padding: 0; gap: 4mm;
+    width: 100%; box-sizing: border-box; max-width: none; aspect-ratio: auto; overflow: hidden;
+    height: 280mm; break-after: page; page-break-after: always;
+    border: 0; box-shadow: none; padding: 0; gap: 2.5mm;
   }
   .pp-page:last-child { break-after: auto; page-break-after: auto; }
-  .pp-body { overflow: hidden; }
+  /* 악보는 페이지에 들어갈 수 있는 최대 크기로 — 표와 여백을 뺀 나머지를 모두 채운다 */
+  .pp-body {
+    width: 100%; flex: 1 1 0; min-height: 0;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .pp-sheet {
+    width: 100%; height: 100%; max-width: 100%; max-height: 100%;
+    object-fit: contain; display: block;
+  }
   .pp-foot, .print-tip { display: none !important; }
   .pp-form { font-size: 12pt; }
   .pp-fallback h2 { font-size: 22pt; }

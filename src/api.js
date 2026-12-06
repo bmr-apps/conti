@@ -40,6 +40,40 @@ export async function deleteSong(id) {
   if (error) throw error;
 }
 
+// ------------------------------------------------------ 보관함 ↔ 콘티 악보 연동
+/** 이 곡이 담긴 콘티 항목들 (연동 상태·악보 경로를 확인한다) */
+export async function itemsOfSong(songId) {
+  const { data, error } = await supabase.from('conti_items')
+    .select('id, conti_id, song_id, title, sheet_path, sheet_sync')
+    .eq('song_id', songId);
+  if (error) throw error;
+  return data ?? [];
+}
+
+/**
+ * 곡 보관함 악보가 바뀌면 연동(sheet_sync)된 콘티 항목의 악보도 같은 파일로 맞춘다.
+ * 공유 중인 콘티는 공유 화면이 쓸 장기 서명 주소까지 새로 만들어 둔다.
+ * @returns {Promise<number>} 함께 바꾼 콘티 항목 수
+ */
+export async function syncSongSheetToItems(songId, sheet, { exceptItemId = null } = {}) {
+  if (!songId || !sheet?.path) return 0;
+  const items = (await itemsOfSong(songId))
+    .filter((it) => it.sheet_sync !== false && it.id !== exceptItemId && it.sheet_path !== sheet.path);
+  if (!items.length) return 0;
+  const contis = await listContis().catch(() => []);
+  const shared = new Set(contis.filter((c) => c.is_shared).map((c) => c.id));
+  let n = 0;
+  for (const it of items) {
+    const patch = { sheet_path: sheet.path, sheet_mime: sheet.mime ?? null, sheet_share_url: null, sheet_share_exp: null };
+    if (shared.has(it.conti_id)) {
+      const s = await shareSheetUrl(sheet.path).catch(() => null);
+      if (s) { patch.sheet_share_url = s.url; patch.sheet_share_exp = s.exp; }
+    }
+    try { await updateItem(it.id, patch); n += 1; } catch { /* 하나 실패해도 나머지는 계속 */ }
+  }
+  return n;
+}
+
 // ------------------------------------------------------------------ 콘티
 export async function listContis() {
   const { data, error } = await supabase.from('contis').select('*').order('service_date', { ascending: false });
