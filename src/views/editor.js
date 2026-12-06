@@ -343,6 +343,7 @@ export async function render(app, rawId, seq, alive) {
         sheet_share_exp: song.sheet_share_exp ?? null,
       });
       E.items.push(row);
+      await attachShareSheet(row);
       paintItems();
       toast(`'${song.title}'을(를) 담았습니다. (${E.items.length}번째)`);
       b.disabled = false;
@@ -384,6 +385,7 @@ export async function render(app, rawId, seq, alive) {
               song_key: song.default_key, bpm: song.bpm,
             });
             E.items.push(row);
+            await attachShareSheet(row);
             closeModal();
             paintItems(); paintPick(); renderShare();
             toast(`'${song.title}'을(를) 새로 만들고 담았습니다.`);
@@ -449,6 +451,15 @@ export async function render(app, rawId, seq, alive) {
     }
     return { ok, total: needs.length };
   }
+  async function attachShareSheet(item) {
+    if (!E.conti.is_shared || !item.sheet_path || item.sheet_share_url) return;
+    const s = await shareSheetUrl(item.sheet_path);
+    if (!s) return;
+    try {
+      await updateItem(item.id, { sheet_share_url: s.url, sheet_share_exp: s.exp });
+      Object.assign(item, { sheet_share_url: s.url, sheet_share_exp: s.exp });
+    } catch { /* 공유 주소는 다음 갱신 때 다시 시도한다 */ }
+  }
   function renderShare() {
     const c = E.conti;
     const hasSheet = E.items.filter((it) => it.sheet_path).length;
@@ -475,7 +486,7 @@ export async function render(app, rawId, seq, alive) {
       const on = e.target.checked;
       e.target.disabled = true;
       try {
-        const token = E.conti.share_token || newShareToken();
+        const token = on ? newShareToken() : E.conti.share_token;
         const row = await updateConti(E.conti.id, { is_shared: on, share_token: token });
         Object.assign(E.conti, row);
         if (on) {
@@ -588,6 +599,7 @@ export async function render(app, rawId, seq, alive) {
           sheet_share_exp: match?.sheet_share_exp ?? null,
         });
         E.items.push(row);
+        await attachShareSheet(row);
         added += 1;
       }
       paintItems(); renderShare();
