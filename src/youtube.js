@@ -77,12 +77,7 @@ export function mountSheetPaste(root, onImage) {
     onImage(file);
   };
   root.addEventListener('paste', handler);
-  const zone = root.querySelector('[data-paste-zone]');
-  zone?.addEventListener('paste', handler);
-  return () => {
-    root.removeEventListener('paste', handler);
-    zone?.removeEventListener('paste', handler);
-  };
+  return () => root.removeEventListener('paste', handler);
 }
 
 /**
