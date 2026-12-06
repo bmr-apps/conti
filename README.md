@@ -95,3 +95,15 @@ cd supabase/functions && deno check */index.ts
   - 현장 모드 송폼 큰 글씨, 데스크톱·모바일(390) 가로 넘침 0, 콘솔·페이지 오류 0
 - **실서버(배포본)** — `https://apps.bmrschool.net/conti/` 에서 **36항목 통과**: 로그인 전 화면 데스크톱·모바일 콘솔 오류 0·넘침 0, 배포된 JS/CSS 에 새 코드 포함, 실제 CSP 그대로인 배포 번들로 편집기·인쇄·공유·현장 모드 렌더 확인, 없는 공유 링크 안내.
 - 캡처: `browser/conti-v2-editor-desktop.png`, `conti-v2-print-desktop.png`, `conti-v2-share-mobile.png`, `conti-v2-stage-mobile.png` (+ `conti-v2-print.pdf`, `conti-v2-live-*.png`).
+- **v3 (유튜브·악보 찾기·AI 자동 채우기)** — 로컬 빌드 + 모의 세션 E2E **129항목 통과**:
+  - AI 초안 카드의 ▶ 유튜브(찾은 영상 제목/링크, 못 찾으면 검색)·🎼 악보 찾기(구글 이미지 `곡명 Key 악보`)·새 탭·noopener
+  - 반영 시 `conti_items.youtube_url` 저장·새로고침 유지, 보관함 곡의 영상이 함께 담김
+  - 곡 카드 `🔍 유튜브 찾기` 결과 5건·선택·자동 저장, 악보 찾기 주소
+  - 악보 업로드 창에 캡처 이미지 **Ctrl+V → Storage 업로드·그 곡 악보로 적용**
+  - 곡 보관함 곡 등록/수정: 유튜브 링크·✨ AI로 정보 채우기로 제목·아티스트·키·BPM·태그·가사 자동 입력, 이미 적은 제목은 유지·빈 칸만 채움, 악보 붙여넣기 미리보기·저장
+  - 공유 화면 ▶ 참고 영상(주소·noopener, 영상 없는 곡은 버튼 없음, 인쇄에서 숨김, iframe·유튜브 썸네일 없음)
+  - 데스크톱·모바일 가로 넘침 0, 콘솔·페이지 오류 0
+- **실서버(배포본)** — `https://apps.bmrschool.net/conti/` 에서 **38항목 통과**: 실제 CSP·배포 번들로 로그인 전 화면(데스크톱·모바일) 오류 0·넘침 0, 배포 JS/CSS 에 새 기능 코드, 모의 응답으로 AI 카드 버튼·곡 카드 참고 영상·보관함 AI 채우기·공유 ▶ 참고 영상이 그대로 그려짐, 없는 공유 링크 안내.
+- **DB·함수 배포** — `20261206235500_conti_youtube_url.sql` 자동 반영(Actions 로그 `1개 적용했습니다`), `conti-fn` v7→v8 배포(`/health` 200, `tables: true`). `GET /health` 에 `youtube_api_key: false` — 현재는 Data API 키 없이 검색 페이지에서 영상을 읽는 경로입니다.
+- 캡처: `browser/conti-v3-ai-desktop.png`, `conti-v3-ai-mobile.png`, `conti-v3-item-desktop.png`, `conti-v3-yt-picker.png`, `conti-v3-sheet-modal.png`, `conti-v3-library-modal.png`, `conti-v3-ai-fill.png`, `conti-v3-share-desktop.png` (+ `conti-v3-live-*.png`).
+
