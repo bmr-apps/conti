@@ -62,10 +62,12 @@ const AI_SYSTEM = `너는 한국의 작은 기독교 대안학교 '별무리학�
 - Key 는 회중이 부르기 쉬운 범위(C~Bb)에서 제안하고, 보관함 곡은 원키를 그대로 적는다.
 - 전환 멘트는 인도자가 실제로 말할 수 있는 한두 문장으로, 곡 사이 연결(조용히 기도, 후렴 반복 등)을 적는다.
 - 선곡 이유(reason)는 한 문장으로 짧게 적는다.
+- 송폼(song_form)은 그 곡을 실제로 어떻게 진행할지 ' - ' 로 이어 적는다. 순서 표시는 INTRO, V(V1·V2·V3·V4), C, B, VC, (INTER), (BREAK), OUTRO, PRAY 를 쓰고, 같은 부분을 다시 할 때는 *2 처럼 붙인다.
+  예) "INTRO - V1 - V2 - C - V3 - C - V4 - C*2 - OUTRO", "INTRO - VC - VC - (INTER) - VC - C(BREAK) - C - OUTRO", "INTRO - V - C - V - C*2 - PRAY"
 - 모든 문장은 한국어로 쓴다.
 
 반드시 아래 모양의 JSON 만 답한다.
-{"items":[{"title":"곡명","artist":"아티스트(모르면 빈 문자열)","key":"G","bpm":72,"reason":"선곡 이유","transition":"다음 곡으로 넘어가는 멘트"}],"notes":"전체 진행 메모 2~4문장"}`;
+{"items":[{"title":"곡명","artist":"아티스트(모르면 빈 문자열)","key":"G","bpm":72,"song_form":"INTRO - V - C - V - C*2 - OUTRO","reason":"선곡 이유","transition":"다음 곡으로 넘어가는 멘트"}],"notes":"전체 진행 메모 2~4문장"}`;
 
 function aiPrompt(input: { theme: string; mood: string; minutes: number | null; count: number | null; library: string }) {
   return `예배 정보
@@ -111,7 +113,7 @@ Deno.serve(async (req) => {
       const [c] = await db`select id, title, service_date, worship_type, leader, theme, notes, updated_at
         from ${db(SCHEMA)}.contis where share_token = ${token} and is_shared = true limit 1`;
       if (!c) return json(req, 404, { error: '공유가 끝났거나 없는 콘티입니다.' });
-      const rows = await db`select i.position, i.title, i.song_key, i.bpm, i.transition_note,
+      const rows = await db`select i.position, i.title, i.song_key, i.bpm, i.song_form, i.transition_note,
           i.sheet_mime, i.sheet_share_url, i.sheet_share_exp, s.lyrics, s.artist
         from ${db(SCHEMA)}.conti_items i
         left join ${db(SCHEMA)}.songs s on s.id = i.song_id
@@ -124,6 +126,7 @@ Deno.serve(async (req) => {
           title: String(r.title ?? ''),
           song_key: r.song_key == null ? null : String(r.song_key),
           bpm: r.bpm == null ? null : Number(r.bpm),
+          song_form: r.song_form == null ? null : String(r.song_form),
           transition_note: r.transition_note == null ? null : String(r.transition_note),
           lyrics: r.lyrics == null ? null : String(r.lyrics),
           artist: r.artist == null ? null : String(r.artist),
@@ -230,6 +233,7 @@ Deno.serve(async (req) => {
           artist: clip(s.artist, 80),
           key: clip(s.key, 10),
           bpm: int(s.bpm, 20, 300),
+          song_form: clip(s.song_form, 200),
           reason: clip(s.reason, 400),
           transition: clip(s.transition, 400),
         };

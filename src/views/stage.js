@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { esc, ICON, toast, fmtDate } from '../ui.js';
 import { getConti, getItems, listSongs, sheetUrl } from '../api.js';
+import { formOf } from '../songform.js';
 import { keepAwake, releaseAwake, isAwake } from '../pwa.js';
 
 export async function render(app, rawId, seq, alive) {
@@ -70,6 +71,7 @@ export async function render(app, rawId, seq, alive) {
         ${it.bpm ? `<span class="stage-bpm">${it.bpm} BPM</span>` : ''}
         ${song?.artist ? `<span class="where">${esc(song.artist)}</span>` : ''}
       </div>
+      ${formOf(it) ? `<div class="stage-form">${esc(formOf(it))}</div>` : ''}
       ${it.transition_note ? `<div class="stage-note">${esc(it.transition_note)}</div>` : ''}
       ${showSheet && sheetReady ? `<img class="stage-sheet" src="${esc(sheetReady)}" alt="${esc(it.title)} 악보">` : ''}
       ${showSheet && !sheetReady ? `<p class="stage-empty">올린 악보가 없습니다.${song?.lyrics || it.transition_note ? '' : ' 가사를 보관함에 넣어 두면 여기에 보입니다.'}</p>` : ''}

@@ -2,12 +2,13 @@
 import { S } from '../state.js';
 import { esc, ICON, openModal, closeModal, toast, fmtTime, dateInputValue, WORSHIP_TYPES } from '../ui.js';
 import { KEYS, chordSet, keyChangeLabel, stepKey } from '../keys.js';
+import { FORM_CHIPS, addToken, removeLast, normalizeForm, formLineHtml, formTableHtml } from '../songform.js';
 import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
   createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft,
 } from '../api.js';
 
-const E = { conti: null, items: [], songs: [], seq: 0 };
+const E = { conti: null, items: [], songs: [], seq: 0, folds: new Set() };
 
 export async function render(app, rawId, seq, alive) {
   const id = Number(rawId);
@@ -41,6 +42,15 @@ export async function render(app, rawId, seq, alive) {
         </div>
       </div>
 
+      <div class="card ftab-card">
+        <div class="panel-head">
+          <h3>${ICON.list} 콘티 요약 표</h3>
+          <a class="btn sm" href="#/conti/${id}/print">${ICON.print} 인쇄 모양 보기</a>
+        </div>
+        <div id="form-table"></div>
+        <p class="small muted">이 표가 인쇄·PDF·공유 화면의 맨 위에 그대로 들어갑니다. 곡을 담거나 송폼을 고치면 바로 바뀝니다.</p>
+      </div>
+
       <div class="editor-grid">
         <div>
           <div class="row">
@@ -68,9 +78,13 @@ export async function render(app, rawId, seq, alive) {
           <div class="card" id="share-card"></div>
           <div class="card" id="ai-card"></div>
           <div class="card">
-            <h3>${ICON.sun} Key 도우미</h3>
-            <p class="small muted">곡마다 − / + 로 반음을 옮기면 원키와 지금 키의 차이를 도수로 보여 줍니다. 아래 코드는 지금 키의 기본 코드입니다.</p>
-            <div id="key-help"></div>
+            <details class="fold">
+              <summary>${ICON.sun} 이조 도우미 · Ⅰ~ⅵ 코드 <span aria-hidden="true">▾</span></summary>
+              <div class="fold-body">
+                <p class="small muted">곡마다 − / + 로 반음을 옮기면 원키와 지금 키의 차이를 도수로 보여 줍니다. 아래 코드는 지금 키의 기본 코드입니다.</p>
+                <div id="key-help"></div>
+              </div>
+            </details>
           </div>
         </aside>
       </div>
@@ -121,6 +135,8 @@ export async function render(app, rawId, seq, alive) {
     el.addEventListener('input', () => {
       const v = el.value;
       queue('conti', E.conti.id, { [key]: v === '' ? null : v });
+      // 콘티 제목은 맨 위 요약 표 첫 줄에 바로 반영
+      if (key === 'title') { E.conti.title = v; paintFormTable(); }
     });
     el.addEventListener('change', () => flush());
   };
@@ -156,11 +172,26 @@ export async function render(app, rawId, seq, alive) {
   // ---------------------------------------------------------------- 순서·곡
   const itemsEl = document.getElementById('items');
   const countEl = document.getElementById('items-count');
+  const formTableEl = document.getElementById('form-table');
   const keyHelp = document.getElementById('key-help');
   const songById = (songId) => S.songs.find((s) => s.id === songId) ?? null;
+  // 화면에 보여 줄 때의 키 (콘티에서 고른 키 → 곡의 기본 키)
+  const keyOf = (it) => it.song_key || songById(it.song_id)?.default_key || '';
+  const viewItem = (it) => ({ ...it, song_key: keyOf(it) });
+
+  // 맨 위 콘티 요약 표 (제목 + 곡마다 'Key 곡명 : 송폼')
+  function paintFormTable() {
+    if (!formTableEl) return;
+    formTableEl.innerHTML = formTableHtml({ title: E.conti?.title ?? '', items: E.items.map(viewItem) });
+  }
+  function paintItemLine(card, it) {
+    const line = card?.querySelector('[data-form-line]');
+    if (line) line.innerHTML = formLineHtml(viewItem(it));
+  }
 
   const paintItems = () => {
     countEl.textContent = `${E.items.length}곡`;
+    paintFormTable();
     if (!E.items.length) {
       itemsEl.innerHTML = `<div class="card empty"><b>아직 담은 곡이 없습니다</b><p>아래 '곡 담기'에서 보관함의 곡을 고르거나, 새 곡으로 바로 담아 보세요.</p></div>`;
       renderKeyHelp();
@@ -169,10 +200,11 @@ export async function render(app, rawId, seq, alive) {
     itemsEl.innerHTML = E.items.map((it, i) => {
       const song = songById(it.song_id);
       const original = song?.default_key ?? null;
-      const key = it.song_key || original || '';
+      const key = keyOf(it);
       const diff = original && key ? keyChangeLabel(original, key) : '';
       const chords = key ? chordSet(key) : [];
       const keyOptions = [...new Set([...KEYS, key].filter(Boolean))];
+      const open = E.folds.has(it.id) ? ' open' : '';
       return `
         <article class="item card" data-id="${it.id}">
           <div class="no">${i + 1}</div>
@@ -185,6 +217,18 @@ export async function render(app, rawId, seq, alive) {
                 <button type="button" class="icon-btn" data-remove aria-label="빼기">${ICON.trash}</button>
               </div>
             </div>
+            <div class="form-line" data-form-line aria-live="polite">${formLineHtml(viewItem(it))}</div>
+            <div class="form-builder">
+              <div class="field">
+                <label for="form-${it.id}">송폼</label>
+                <input class="inp form-inp" id="form-${it.id}" data-f="song_form" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(it.song_form ?? '')}" placeholder="예: INTRO - V1 - V2 - C - V3 - C*2 - OUTRO" aria-label="${i + 1}번 곡 송폼">
+              </div>
+              <div class="chips form-chips" role="group" aria-label="송폼 빠른 버튼">
+                ${FORM_CHIPS.map((c) => `<button type="button" data-form-chip="${esc(c)}">${esc(c)}</button>`).join('')}
+                <button type="button" class="form-del" data-form-del>← 지우기</button>
+                <button type="button" class="form-reset" data-form-reset>초기화</button>
+              </div>
+            </div>
             <div class="ctrl">
               <div class="keybox">
                 <button type="button" data-key="-1" aria-label="반음 내리기">−</button>
@@ -194,23 +238,54 @@ export async function render(app, rawId, seq, alive) {
                 </select>
                 <button type="button" data-key="1" aria-label="반음 올리기">+</button>
               </div>
-              <label class="small">BPM
-                <input class="inp bpm-inp" type="number" inputmode="numeric" min="20" max="300" data-f="bpm" value="${it.bpm ?? ''}">
-              </label>
-              <button type="button" class="btn sm" data-sheet>${ICON.image} 악보</button>
               <span class="key-diff">${esc(diff)}</span>
+              <span class="grow"></span>
+              <button type="button" class="btn sm" data-sheet>${ICON.image} 악보</button>
             </div>
-            ${chords.length ? `<div class="chordline" aria-label="지금 키의 기본 코드 — 누르면 전환 멘트에 들어갑니다">
-              ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="전환 멘트에 넣기">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
-            </div>` : ''}
-            <textarea class="inp note-inp" data-f="transition_note" maxlength="1000" placeholder="전환 멘트·연주 지시 (예: 후렴 2번 반복 후 조용히 기도)">${esc(it.transition_note ?? '')}</textarea>
-            ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
+            <details class="fold item-fold"${open}>
+              <summary>이조·메모 <span aria-hidden="true">▾</span></summary>
+              <div class="fold-body">
+                <div class="ctrl">
+                  <label class="small">BPM
+                    <input class="inp bpm-inp" type="number" inputmode="numeric" min="20" max="300" data-f="bpm" value="${it.bpm ?? ''}">
+                  </label>
+                  <span class="small muted">코드를 누르면 전환 멘트에 들어갑니다</span>
+                </div>
+                ${chords.length ? `<div class="chordline" aria-label="지금 키의 기본 코드 — 누르면 전환 멘트에 들어갑니다">
+                  ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="전환 멘트에 넣기">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
+                </div>` : ''}
+                <textarea class="inp note-inp" data-f="transition_note" maxlength="1000" placeholder="전환 멘트·연주 지시 (예: 후렴 2번 반복 후 조용히 기도)">${esc(it.transition_note ?? '')}</textarea>
+                ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
+              </div>
+            </details>
           </div>
         </article>`;
     }).join('');
     renderKeyHelp();
   };
   paintItems();
+
+  // 접어 둔 '이조·메모'는 다시 그려도 펼친 상태를 기억한다 (toggle 은 버블하지 않아 capture 로 받는다)
+  itemsEl.addEventListener('toggle', (e) => {
+    const d = e.target.closest?.('details.item-fold');
+    if (!d) return;
+    const id = Number(d.closest('[data-id]')?.dataset.id);
+    if (!Number.isFinite(id)) return;
+    if (d.open) E.folds.add(id); else E.folds.delete(id);
+  }, true);
+
+  // 콘티 요약 표의 한 줄을 누르면 그 곡으로 이동
+  formTableEl?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-goto]');
+    if (!b) return;
+    const it = E.items[Number(b.dataset.goto)];
+    if (!it) return;
+    const card = itemsEl.querySelector(`[data-id="${it.id}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 1000);
+  });
 
   itemsEl.addEventListener('input', (e) => {
     const el = e.target.closest('[data-f]');
@@ -223,9 +298,17 @@ export async function render(app, rawId, seq, alive) {
     if (f === 'bpm') v = v === '' ? null : Math.max(20, Math.min(300, Math.round(Number(v))));
     if (f === 'transition_note' || f === 'title') v = v === '' ? (f === 'title' ? '' : null) : v;
     if (f === 'title' && !v) return;
+    if (f === 'song_form') {
+      it.song_form = v === '' ? null : v;
+      queue('item', it.id, { song_form: it.song_form });
+      paintItemLine(card, it);
+      paintFormTable();
+      return;
+    }
     it[f] = v;
     queue('item', it.id, { [f]: v });
     if (f === 'song_key') paintItems();
+    if (f === 'title') { paintItemLine(card, it); paintFormTable(); }
     if (f === 'bpm') {
       const diffEl = card.querySelector('.key-diff');
       const song = songById(it.song_id);
@@ -234,7 +317,21 @@ export async function render(app, rawId, seq, alive) {
   });
   itemsEl.addEventListener('change', (e) => {
     const el = e.target.closest('[data-f]');
-    if (el) flush();
+    if (!el) return;
+    // 송폼은 입력을 마칠 때 ' - ' 구분자와 붙임 표기를 다듬는다
+    if (el.dataset.f === 'song_form') {
+      const card = el.closest('[data-id]');
+      const it = E.items.find((x) => x.id === Number(card?.dataset.id));
+      const norm = normalizeForm(el.value);
+      if (it && norm !== el.value) {
+        el.value = norm;
+        it.song_form = norm || null;
+        queue('item', it.id, { song_form: it.song_form });
+        paintItemLine(card, it);
+        paintFormTable();
+      }
+    }
+    flush();
   });
 
   itemsEl.addEventListener('click', async (e) => {
@@ -249,6 +346,21 @@ export async function render(app, rawId, seq, alive) {
     const sheetOpen = e.target.closest('[data-sheet-open]');
     const sheetBtn = e.target.closest('[data-sheet]');
     const sheetClear = e.target.closest('[data-sheet-clear]');
+    const formChip = e.target.closest('[data-form-chip]');
+    const formDel = e.target.closest('[data-form-del]');
+    const formReset = e.target.closest('[data-form-reset]');
+
+    if (formChip || formDel || formReset) {
+      const input = card.querySelector('input[data-f="song_form"]');
+      const cur = input ? input.value : (it.song_form ?? '');
+      const next = formReset ? '' : formDel ? removeLast(cur) : addToken(cur, formChip.dataset.formChip);
+      if (input) input.value = next;
+      it.song_form = next || null;
+      queue('item', it.id, { song_form: it.song_form });
+      paintItemLine(card, it);
+      paintFormTable();
+      return;
+    }
 
     if (move) {
       const dir = move.dataset.move === 'up' ? -1 : 1;
@@ -557,6 +669,7 @@ export async function render(app, rawId, seq, alive) {
                 <span><span class="t">${esc(it.title)}</span> <span class="chip yellow">${esc(it.key || '키?')}</span> ${it.bpm ? `<span class="small">${it.bpm} BPM</span>` : ''}
                 ${it.artist ? `<span class="small muted">· ${esc(it.artist)}</span>` : ''}</span>
               </label>
+              ${it.song_form ? `<div class="ai-form">${esc(it.song_form)}</div>` : ''}
               ${it.reason ? `<div class="why">${esc(it.reason)}</div>` : ''}
               ${it.transition ? `<div class="tr">→ ${esc(it.transition)}</div>` : ''}
             </div>`).join('')}
@@ -592,6 +705,7 @@ export async function render(app, rawId, seq, alive) {
           title: match?.title ?? d.title,
           song_key: match?.default_key ?? (d.key || null),
           bpm: match?.bpm ?? d.bpm ?? null,
+          song_form: d.song_form ? normalizeForm(d.song_form) : null,
           transition_note: [d.transition, d.reason ? `(선곡 이유: ${d.reason})` : ''].filter(Boolean).join('\n') || null,
           sheet_path: match?.sheet_path ?? null,
           sheet_mime: match?.sheet_mime ?? null,

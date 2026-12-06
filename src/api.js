@@ -132,6 +132,7 @@ export async function duplicateConti(id) {
       title: it.title,
       song_key: it.song_key,
       bpm: it.bpm,
+      song_form: it.song_form,
       transition_note: it.transition_note,
       sheet_path: it.sheet_path,
       sheet_mime: it.sheet_mime,
