@@ -30,7 +30,7 @@ export type HealthJson = {
   ai_hub: boolean;
   time: string;
 };
-export function healthJson(dbOk: boolean, extra: Partial<HealthJson> = {}): HealthJson {
+export function healthJson(dbOk: boolean, extra: Partial<HealthJson> & Record<string, unknown> = {}): HealthJson {
   return {
     ok: dbOk, db: dbOk, app: SLUG,
     mail_ready: Boolean(secret('MAIL_TOKEN')),
@@ -64,7 +64,9 @@ type HubCallBody = Record<string, unknown>;
 /** 허브 함수를 부른다. 앱 토큰(기본: <PREFIX>MAIL_TOKEN)으로 이 앱 신분만 증명한다 */
 async function hubCall(fn: string, body: unknown, opts: { token?: string; timeoutMs?: number; tokenName?: string } = {}): Promise<{ status: number; body: HubCallBody }> {
   if (!SB_URL) throw new Error('SUPABASE_URL 이 없습니다.');
-  const token = opts.token ?? secret('MAIL_TOKEN');
+  const raw = opts.token ?? secret(opts.tokenName ?? 'MAIL_TOKEN');
+  // 비밀값에 따라붙은 공백·따옴표가 있으면 허브가 토큰을 알아보지 못한다 — 한 번 다듬는다
+  const token = raw.trim().replace(/^["']+|["']+$/g, '');
   if (!token) throw new Error(`허브 토큰(${PREFIX}${opts.tokenName ?? 'MAIL_TOKEN'})이 없습니다. 허브 → 개발자 셀프서비스에서 발급하세요.`);
   const r = await fetch(`${SB_URL}/functions/v1/${fn}`, {
     method: 'POST',
@@ -110,16 +112,18 @@ export type AskAiInput = {
   temperature?: number;
   /** 'application/json' 이면 JSON 으로 답하게 한다 */
   response_mime_type?: string;
+  /** 앱 주소 이름 (사용자 토큰으로 부를 때 허브가 어느 앱인지 알아야 한다) */
+  slug?: string;
 };
 /**
  * 학교 공용 AI 게이트웨이(hub-ai)에 묻는다. 업체 키는 허브에만 있고, 앱은 이 앱 신분(<PREFIX>AI_TOKEN)만 증명한다.
  * 모델·한도는 허브 관리자 화면(🤖 앱 AI)에서 정합니다. 프롬프트·응답 본문은 기록되지 않는다.
  */
-export async function askHubAi(input: AskAiInput): Promise<{
+export async function askHubAi(input: AskAiInput, opts: { authToken?: string } = {}): Promise<{
   text: string; model: string; provider: string;
   tokens: { input: number; output: number; total: number };
 }> {
-  const { body } = await hubCall('hub-ai', input, { tokenName: 'AI_TOKEN', timeoutMs: 95_000 });
+  const { body } = await hubCall('hub-ai', input, { tokenName: 'AI_TOKEN', timeoutMs: 95_000, token: opts.authToken });
   const usage = (body.usage && typeof body.usage === 'object' ? body.usage : {}) as Record<string, unknown>;
   return {
     text: String(body.text ?? ''),
