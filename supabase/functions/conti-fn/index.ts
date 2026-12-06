@@ -102,7 +102,8 @@ Deno.serve(async (req) => {
     }
 
     // 공유 링크: 로그인 없는 팀원도 열람 (읽기 전용)
-    const shared = /^shared\/([A-Za-z0-9_-]{8,40})$/.exec(path);
+    // route() 는 '/shared/…' 처럼 앞에 '/' 가 붙은 경로를 돌려준다
+    const shared = /^shared\/([A-Za-z0-9_-]{8,40})$/.exec(path.replace(/^\/+/, ''));
     if (shared) {
       if (req.method !== 'GET') return json(req, 405, { error: 'GET 으로 불러 주세요.' });
       if (!db) return json(req, 503, { error: '서버 설정이 아직 끝나지 않았습니다 (DB 연결 정보 없음).' });
