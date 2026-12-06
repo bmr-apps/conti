@@ -3,6 +3,7 @@
 // 인쇄/PDF 저장하면 1곡 = 1페이지로, 페이지마다 맨 위에 같은 콘티표가 다시 들어간다.
 import { esc, fmtDate, ICON, toast } from '../ui.js';
 import { fetchShared, shareUrl } from '../api.js';
+import { safeHttpUrl } from '../youtube.js';
 import { formTableHtml, formOf } from '../songform.js';
 
 export async function render(app, token, seq, alive) {
@@ -37,6 +38,9 @@ export async function render(app, token, seq, alive) {
         ? `<a class="btn sm" href="${esc(it.sheet_url)}" target="_blank" rel="noopener">${ICON.file} PDF 악보 열기</a>`
         : `<a href="${esc(it.sheet_url)}" target="_blank" rel="noopener"><img class="sheet" src="${esc(it.sheet_url)}" alt="${esc(it.title)} 악보" loading="lazy"></a>`)
       : (it.sheet_mime ? `<p class="small muted">악보 링크가 만료되었습니다. 인도자에게 공유를 다시 켜 달라고 해 주세요.</p>` : '');
+    const video = safeHttpUrl(it.youtube_url)
+      ? `<a class="btn sm yt-btn no-print" href="${esc(safeHttpUrl(it.youtube_url))}" target="_blank" rel="noopener noreferrer"><span class="yt-ico" aria-hidden="true">▶</span> 참고 영상</a>`
+      : '';
     return `
       <article class="shared-song" id="song-${i}">
         <div class="print-only">${formTableHtml({ title, items, activeIndex: i, goto: false })}</div>
@@ -45,6 +49,7 @@ export async function render(app, token, seq, alive) {
         <div class="body">
           ${it.artist ? `<div class="small muted">${esc(it.artist)}</div>` : ''}
           ${it.transition_note ? `<div class="tr-note">${esc(it.transition_note)}</div>` : ''}
+          ${video ? `<div class="row tight no-print">${video}</div>` : ''}
           ${sheet}
           ${!it.sheet_url && it.lyrics ? `<div class="shared-lyrics">${esc(it.lyrics)}</div>` : ''}
         </div>

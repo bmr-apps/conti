@@ -8,9 +8,9 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 | 화면 | 주소 | 하는 일 |
 |---|---|---|
 | 콘티 목록 | `#/` | 날짜·예배 종류·검색으로 콘티 찾기, 새 콘티, **이전 콘티 복제** |
-| 콘티 편집 | `#/conti/<id>` | 곡 담기·순서(▲▼)·**Key 이조(−/+, 원키 대비 도수)**·**송폼(빠른 버튼 + 직접 입력, `Key 곡명 : 송폼` 미리보기)**·BPM·전환 멘트·악보(코드 버튼은 전환 멘트에 기록), AI 선곡 초안, 팀 공유. 맨 위에 **콘티 요약 표 미리보기** |
-| 곡 보관함 | `#/library` | 곡 제목·아티스트·기본 키·BPM·태그·가사·**악보(PNG·JPG·WebP·PDF)** 저장·검색 |
-| 공유 뷰 | `#/share/<token>` | **로그인 없이** 맨 위 콘티표(제목 + `Key 곡명 : 송폼`, 줄을 누르면 그 곡으로)와 곡별 악보·송폼 열람 (인쇄/PDF 저장) |
+| 콘티 편집 | `#/conti/<id>` | 곡 담기·순서(▲▼)·**Key 이조(−/+, 원키 대비 도수)**·**송폼(빠른 버튼 + 직접 입력, `Key 곡명 : 송폼` 미리보기)**·BPM·전환 멘트·악보(코드 버튼은 전환 멘트에 기록), **곡마다 참고 유튜브 링크(🔍 유튜브 찾기)·🎼 악보 찾기**, AI 선곡 초안, 팀 공유. 맨 위에 **콘티 요약 표 미리보기** |
+| 곡 보관함 | `#/library` | 곡 제목·아티스트·기본 키·BPM·태그·가사·**참고 유튜브 링크**·**악보(PNG·JPG·WebP·PDF)** 저장·검색, **악보 이미지 클립보드 붙여넣기** |
+| 공유 뷰 | `#/share/<token>` | **로그인 없이** 맨 위 콘티표(제목 + `Key 곡명 : 송폼`, 줄을 누르면 그 곡으로)와 곡별 악보·송폼·**▶ 참고 영상** 열람 (인쇄/PDF 저장) |
 | 인쇄 | `#/conti/<id>/print` | **1곡 = 1페이지** — 페이지마다 맨 위 점선 콘티표(현재 곡 강조) + 그 곡 악보. `@media print` 로 A4에 맞춰 인쇄·PDF 저장 |
 | 현장 모드 | `#/conti/<id>/stage` | 큰 글씨 악보/가사·Key·BPM·다음 곡·전환 멘트, 좌우 스와이프·키보드, **화면 꺼짐 방지(Wake Lock)** |
 
@@ -22,15 +22,23 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 
 ## 데이터 (`conti` 스키마)
 
-- `conti.songs` — 곡 보관함. `owner` 기본값 `bmr.uid()`, 제목·아티스트·`default_key`·`bpm`·`tags[]`·`lyrics`·`sheet_path`·`sheet_mime`·`sheet_name`.
+- `conti.songs` — 곡 보관함. `owner` 기본값 `bmr.uid()`, 제목·아티스트·`default_key`·`bpm`·`tags[]`·`lyrics`·`youtube_url`·`sheet_path`·`sheet_mime`·`sheet_name`.
 - `conti.contis` — 콘티. 제목·`service_date`·`worship_type`(채플/수요예배/주일예배/수련회/기도회/기타)·인도자·주제·메모·`share_token`·`is_shared`.
-- `conti.conti_items` — 콘티 안의 곡. `position`, `song_key`(이 콘티에서의 키), `bpm`, **`song_form`(송폼 — 예: `INTRO - V1 - V2 - C - V3 - C*2 - OUTRO`)**, `transition_note`, `sheet_path`(콘티 전용 악보 덮어쓰기), 공유용 장기 서명 주소 `sheet_share_url`·`sheet_share_exp`.
+- `conti.conti_items` — 콘티 안의 곡. `position`, `song_key`(이 콘티에서의 키), `bpm`, **`song_form`(송폼 — 예: `INTRO - V1 - V2 - C - V3 - C*2 - OUTRO`)**, `transition_note`, **`youtube_url`(이 콘티에서 쓰는 참고 영상 — 공유 화면의 ▶ 참고 영상)**, `sheet_path`(콘티 전용 악보 덮어쓰기), 공유용 장기 서명 주소 `sheet_share_url`·`sheet_share_exp`.
 
 ### 송폼(Song Form)
 
 - 곡마다 `INTRO - V1 - V2 - C - V3 - C - V4 - C*2 - OUTRO` 처럼 곡 진행을 적습니다. 편집기 곡 카드의 빠른 버튼(`INTRO` `V` `V1` `C` `VC` `(INTER)` `*2` `(BREAK)` `OUTRO` `PRAY` …)으로 조립하거나 직접 입력합니다.
 - `*2`·`(BREAK)` 는 직전 항목 뒤에 붙어 `C*2`, `C(BREAK)` 가 되고, 나머지는 ` - ` 로 이어집니다. `← 지우기` 는 붙은 조각을 먼저 떼고, `초기화` 는 비웁니다.
 - 이 값이 인쇄·PDF·공유 화면 맨 위 콘티표(`[Key] [곡명] : [송폼]`)와 현장 모드의 큰 송폼 줄로 그대로 쓰입니다. AI 선곡 초안도 `song_form` 을 함께 제안합니다.
+
+### 유튜브·악보 찾기
+
+- **AI 선곡 초안**의 곡마다 `▶ 유튜브`(서버가 찾은 실제 영상 — 제목이 버튼에 보임)와 `🎼 악보 찾기`(구글 이미지 `"곡명 Key 악보"`)가 붙습니다. 영상을 못 찾으면 유튜브 검색 결과로 엽니다. 모두 새 탭(`target="_blank" rel="noopener noreferrer"`)이고, CSP 때문에 썸네일·iframe 은 넣지 않습니다.
+- **곡 카드(이조·메모)** 와 **곡 보관함 곡 편집**에 `참고 유튜브 링크` 칸과 `🔍 유튜브 찾기`(결과 최대 5건 중 선택)가 있습니다. 영상 주소는 `youtube.com/watch?v=…`, `youtu.be/…`, 11자 영상 ID 모두 받습니다.
+- **악보 업로드** 창에서 악보를 캡처해 `Ctrl+V` 로 붙여넣으면 바로 Storage 에 올라가 그 곡 악보가 됩니다(곡 보관함은 저장할 때 업로드).
+- 공유 화면에서는 `youtube_url` 이 있는 곡에 `▶ 참고 영상` 버튼이 붙어 팀원이 연습할 때 바로 열 수 있습니다(인쇄에서는 숨김).
+- 영상 검색은 서버에서만 합니다. `CONTI_YOUTUBE_API_KEY` 가 있으면 YouTube Data API v3, 없으면 유튜브 검색 페이지에서 첫 영상을 읽습니다(3초 제한, 실패하면 검색 주소로 폴백). 같은 검색어는 30분 기억합니다.
 
 모든 표는 RLS로 **내 것만** 읽고 씁니다(`owner = (select bmr.uid())`, 콘티 안의 곡은 콘티 소유자 확인).
 
@@ -44,12 +52,14 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 
 | 경로 | 설명 |
 |---|---|
-| `GET /health` | DB·AI·메일 준비 상태 + 표 3개 준비 여부(`tables`) |
-| `GET /shared/:token` | 공유 콘티 공개 읽기 (곡 목록 + 송폼 + 유효한 악보 주소) |
-| `POST /ai/draft` | 로그인 필요. 예배 주제·분위기·시간·곡 수 + 내 보관함으로 선곡 초안(JSON, 곡마다 `song_form` 포함) → 화면에서 골라 한 번에 반영 |
+| `GET /health` | DB·AI·메일 준비 상태 + 표 3개 준비 여부(`tables`) + 유튜브 API 키 유무(`youtube_api_key`) |
+| `GET /shared/:token` | 공유 콘티 공개 읽기 (곡 목록 + 송폼 + 유효한 악보 주소 + `youtube_url`) |
+| `POST /ai/draft` | 로그인 필요. 예배 주제·분위기·시간·곡 수 + 내 보관함으로 선곡 초안(JSON, 곡마다 `song_form`·`youtube_url`·`youtube_title`·`youtube_search_url` 포함) → 화면에서 골라 한 번에 반영 |
+| `POST /youtube/search` | 로그인 필요. `{title, artist, key}` 로 유튜브 영상 최대 5건(`videoId`·`url`·`title`·`channel`) + `search_url` 반환 (실패해도 `items: []` + 검색 주소) |
 
 - AI는 허브 `hub-ai` 를 씁니다. 모델은 `gemini:gemini-3.8-flash`, 허브가 모르면 `gemini:gemini-3.5-flash` 로 한 번 더 시도합니다. 키는 함수 비밀값 `CONTI_AI_TOKEN` 에만 있습니다.
 - `lib/hub.ts` 는 `opts.tokenName` 을 존중하도록 고쳤습니다(`secret(opts.tokenName ?? 'MAIL_TOKEN')`). 이 수정이 없으면 `CONTI_AI_TOKEN` 이 아니라 `MAIL_TOKEN` 을 찾아 AI 호출이 실패합니다.
+- 유튜브 검색은 `lib/youtube.ts` 가 맡습니다. `CONTI_YOUTUBE_API_KEY` 가 없으면 Data API 없이 검색 페이지(HTML)의 `ytInitialData` 를 읽어 영상을 뽑습니다. 유튜브가 막거나 느리면 빈 목록 + `search_url` 로 답해 초안이 막히지 않습니다.
 
 ## PWA
 

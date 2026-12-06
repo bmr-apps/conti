@@ -1,8 +1,11 @@
 // 곡 보관함 — 자주 부르는 찬양을 Key·BPM·태그·가사·악보와 함께 저장한다
 import { S } from '../state.js';
 import { esc, ICON, openModal, closeModal, toast } from '../ui.js';
-import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES } from '../api.js';
+import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES, youtubeSearch } from '../api.js';
 import { KEYS } from '../keys.js';
+import {
+  normalizeYoutubeUrl, safeHttpUrl, mountSheetPaste, sheetSearchUrl, ytSearchUrl,
+} from '../youtube.js';
 
 let query = '';
 let tagFilter = '전체';
@@ -71,6 +74,7 @@ export async function render(app) {
           ${s.lyrics ? `<p class="lyric">${esc(s.lyrics)}</p>` : ''}
           <div class="acts">
             ${hasSheet ? `<button type="button" class="btn sm" data-view="${s.id}">${isPdf ? ICON.file : ICON.image} 악보</button>` : ''}
+            ${safeHttpUrl(s.youtube_url) ? `<a class="btn sm yt-btn" href="${esc(safeHttpUrl(s.youtube_url))}" target="_blank" rel="noopener noreferrer" title="유튜브 참고 영상"><span class="yt-ico" aria-hidden="true">▶</span> 영상</a>` : ''}
             <button type="button" class="btn sm" data-edit="${s.id}">편집</button>
             <button type="button" class="btn sm" data-del="${s.id}">삭제</button>
           </div>
@@ -146,37 +150,124 @@ function songForm(song) {
     </div>
     <div class="field"><label for="sf-tags">태그 (쉼표로 구분)</label>
       <input class="inp" id="sf-tags" maxlength="120" value="${esc(tagText)}" placeholder="예: 채플, 감사, 새학기"></div>
+    <div class="field"><label for="sf-youtube">참고 유튜브 링크</label>
+      <div class="row tight">
+        <input class="inp grow" id="sf-youtube" maxlength="500" value="${esc(song?.youtube_url ?? '')}" placeholder="https://www.youtube.com/watch?v=…">
+        <button type="button" class="btn sm" id="sf-yt-find">🔍 유튜브 찾기</button>
+        <a class="btn sm" id="sf-sheet-find" href="${esc(sheetSearchUrl(song?.title ?? '', song?.default_key ?? ''))}" target="_blank" rel="noopener noreferrer">🎼 악보 찾기</a>
+      </div>
+      <div id="sf-yt-out" class="yt-out" hidden></div>
+    </div>
     <div class="field"><label for="sf-lyrics">가사·메모</label>
       <textarea class="inp" id="sf-lyrics" rows="4" maxlength="4000" placeholder="가사 첫 소절이나 연주 메모">${esc(song?.lyrics ?? '')}</textarea></div>
     <div class="field"><label for="sf-file">악보 파일 (PNG·JPG·WebP·PDF, 10MB까지)</label>
+      <div class="paste-zone" data-paste-zone tabindex="0" role="button" aria-label="악보 이미지 붙여넣기">
+        <b>📋 악보 이미지 붙여넣기</b>
+        <span class="small">악보를 캡처한 뒤 이 창에서 <b>Ctrl+V</b> — 저장하면 악보로 올라갑니다.</span>
+        <span class="small muted" id="sf-paste-note">휴대폰에서는 아래 파일 선택을 눌러 주세요.</span>
+        <img id="sf-preview" class="sheet-mini" alt="붙여넣은 악보 미리보기" hidden>
+      </div>
       <input class="inp" id="sf-file" type="file" accept="${SHEET_TYPES.join(',')}">
       <span class="small muted" id="sf-file-note">${song?.sheet_path ? `지금 악보: ${esc(song.sheet_name ?? song.sheet_path)} — 새 파일을 고르면 바뀝니다.` : '이미지나 PDF를 고르면 저장소에 올라갑니다.'}</span></div>
   `, {
     footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="sf-save">${isEdit ? '저장' : '추가'}</button>`,
     onMount(root) {
       const file = root.querySelector('#sf-file');
+      const note = root.querySelector('#sf-file-note');
+      const preview = root.querySelector('#sf-preview');
+      const pasteNote = root.querySelector('#sf-paste-note');
+      const titleEl = root.querySelector('#sf-title');
+      const keyEl = root.querySelector('#sf-key');
+      const sheetFind = root.querySelector('#sf-sheet-find');
+      let pastedFile = null;
+
+      const refreshSheetHref = () => {
+        if (sheetFind) sheetFind.href = sheetSearchUrl(titleEl.value, keyEl.value);
+      };
+      titleEl.addEventListener('input', refreshSheetHref);
+      keyEl.addEventListener('change', refreshSheetHref);
+
+      root.querySelector('[data-paste-zone]')?.addEventListener('click', () => file.click());
+
+      const takePasted = (img) => {
+        pastedFile = img;
+        file.value = ''; // 붙여넣은 이미지가 우선
+        if (preview) { preview.src = URL.createObjectURL(img); preview.hidden = false; }
+        if (pasteNote) pasteNote.textContent = `붙여넣은 이미지 ${Math.round(img.size / 1024)}KB — 저장하면 악보로 올라갑니다.`;
+        if (note) note.textContent = `${img.name} (${Math.round(img.size / 1024)}KB) — 저장하면 올라갑니다.`;
+      };
+      mountSheetPaste(root, takePasted);
+
       file.addEventListener('change', () => {
         const f = file.files?.[0];
-        if (f) root.querySelector('#sf-file-note').textContent = `${f.name} (${Math.round(f.size / 1024)}KB)`;
+        if (!f) return;
+        pastedFile = null;
+        if (preview) { preview.hidden = true; preview.removeAttribute('src'); }
+        if (pasteNote) pasteNote.textContent = '휴대폰에서는 아래 파일 선택을 눌러 주세요.';
+        if (note) note.textContent = `${f.name} (${Math.round(f.size / 1024)}KB)`;
       });
+
+      root.querySelector('#sf-yt-find').addEventListener('click', async () => {
+        const ytInput = root.querySelector('#sf-youtube');
+        const out = root.querySelector('#sf-yt-out');
+        const btn = root.querySelector('#sf-yt-find');
+        const title = titleEl.value.trim();
+        if (!title) { titleEl.focus(); toast('곡 제목을 먼저 적어 주세요.', 'err'); return; }
+        out.hidden = false;
+        out.innerHTML = '<p class="small muted">유튜브에서 찾는 중…</p>';
+        btn.disabled = true;
+        try {
+          const res = await youtubeSearch({ title, artist: root.querySelector('#sf-artist').value.trim(), key: keyEl.value });
+          const items = res.items ?? [];
+          if (!items.length) {
+            out.innerHTML = `<p class="small muted">${esc(res.note || '유튜브에서 바로 찾지 못했습니다.')} <a href="${esc(res.search_url || ytSearchUrl(title))}" target="_blank" rel="noopener noreferrer">검색 결과 열기</a></p>`;
+            return;
+          }
+          out.innerHTML = items.map((v) => `
+            <div class="yt-item">
+              <div class="yt-item-main">
+                <div class="yt-item-t">${esc(v.title || '제목 없는 영상')}</div>
+                <div class="small muted">${esc(v.channel || '')}</div>
+              </div>
+              <div class="row tight">
+                <button type="button" class="btn sm primary" data-take-url="${esc(v.url)}">넣기</button>
+                <a class="btn sm" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">열기</a>
+              </div>
+            </div>`).join('')
+            + `<a class="small yt-more" href="${esc(res.search_url || ytSearchUrl(title))}" target="_blank" rel="noopener noreferrer">유튜브에서 더 보기 →</a>`;
+          out.querySelectorAll('[data-take-url]').forEach((b) => b.addEventListener('click', () => {
+            ytInput.value = b.dataset.takeUrl;
+            out.hidden = true;
+            out.innerHTML = '';
+            toast('참고 영상 링크를 넣었습니다.');
+          }));
+        } catch (e) {
+          out.innerHTML = `<p class="small">${esc(e.message)} <a href="${esc(ytSearchUrl(title))}" target="_blank" rel="noopener noreferrer">유튜브에서 직접 찾기</a></p>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
       const save = root.querySelector('#sf-save');
       save.addEventListener('click', async () => {
-        const title = root.querySelector('#sf-title').value.trim();
-        if (title.length < 1) { root.querySelector('#sf-title').focus(); toast('곡 제목을 적어 주세요.', 'err'); return; }
+        const title = titleEl.value.trim();
+        if (title.length < 1) { titleEl.focus(); toast('곡 제목을 적어 주세요.', 'err'); return; }
         const bpmRaw = root.querySelector('#sf-bpm').value;
         const bpm = bpmRaw ? Math.max(20, Math.min(300, Math.round(Number(bpmRaw)))) : null;
         const tags = root.querySelector('#sf-tags').value.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10);
+        const youtube_url = normalizeYoutubeUrl(root.querySelector('#sf-youtube').value);
         const patch = {
           title,
           artist: root.querySelector('#sf-artist').value.trim() || null,
-          default_key: root.querySelector('#sf-key').value || null,
+          default_key: keyEl.value || null,
           bpm,
           tags,
+          youtube_url: youtube_url && safeHttpUrl(youtube_url) ? youtube_url : null,
           lyrics: root.querySelector('#sf-lyrics').value.trim() || null,
         };
         save.disabled = true;
         try {
-          const picked = file.files?.[0];
+          const picked = file.files?.[0] ?? pastedFile;
           if (picked) {
             const up = await uploadSheet(picked, S.user);
             Object.assign(patch, { sheet_path: up.path, sheet_mime: up.mime, sheet_name: up.name });

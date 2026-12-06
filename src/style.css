@@ -344,6 +344,24 @@ button.ftab-row:hover { background: #fffbe0; }
 .item.flash { box-shadow: 0 0 0 4px var(--yellow), 4px 4px 0 var(--line); }
 .ai-form { font-size: 12px; font-weight: 850; color: #0a7ec2; letter-spacing: .01em; }
 
+/* ------------------------------------------------------------ 유튜브·악보 찾기 */
+.ai-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.yt-btn .yt-ico { color: var(--coral); font-size: 11px; line-height: 1; }
+.yt-btn .yt-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+.yt-box { display: grid; gap: 5px; border-top: 1.5px dashed var(--line); padding-top: 7px; }
+.yt-open { color: #0a7ec2; font-weight: 850; text-underline-offset: 2px; }
+.paste-zone { border: 2px dashed var(--line); background: #fffbe0; padding: 10px; display: grid; gap: 3px; cursor: pointer; }
+.paste-zone:hover, .paste-zone:focus-visible { background: var(--yellow); }
+.paste-zone b { font-size: 13.5px; }
+.paste-zone .sheet-mini { height: 96px; width: auto; max-width: 100%; object-fit: contain; align-self: start; background: #fff; }
+.yt-out { display: grid; gap: 6px; }
+.yt-item { border: 2px solid var(--line); background: #fff; padding: 7px 8px; display: grid; gap: 5px; }
+.yt-item-main { min-width: 0; }
+.yt-item-t { font-weight: 850; font-size: 13px; overflow-wrap: anywhere; }
+.yt-item-main .small { overflow-wrap: anywhere; }
+.yt-more { font-weight: 800; color: #0a7ec2; }
+.yt-pick { display: grid; gap: 10px; }
+
 /* 접이식 (이조·메모) */
 .fold { border: 2px solid var(--line); background: var(--paper); }
 .fold > summary { cursor: pointer; font-size: 12.5px; font-weight: 900; padding: 6px 9px; list-style: none; display: flex; gap: 6px; align-items: center; }
@@ -431,6 +449,8 @@ button.ftab-row:hover { background: #fffbe0; }
   .form-inp { font-size: 13px; }
   .form-chips button { font-size: 11px; padding: 2px 6px; }
   .share-wrap .shared-song .form-big { font-size: 13px; }
+  .yt-btn .yt-label { max-width: 150px; }
+  .yt-box .row .btn { font-size: 12px; }
 }
 
 /* ------------------------------------------------------------ 인쇄 (A4 · 1곡 1페이지) */

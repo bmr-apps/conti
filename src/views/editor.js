@@ -4,6 +4,9 @@ import { esc, ICON, openModal, closeModal, toast, fmtTime, dateInputValue, WORSH
 import { KEYS, chordSet, keyChangeLabel, stepKey } from '../keys.js';
 import { FORM_CHIPS, addToken, removeLast, normalizeForm, formLineHtml, formTableHtml } from '../songform.js';
 import {
+  safeHttpUrl, normalizeYoutubeUrl, mountSheetPaste, openYoutubePicker, youtubeButtonHtml, sheetButtonHtml,
+} from '../youtube.js';
+import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
   createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft,
 } from '../api.js';
@@ -255,6 +258,17 @@ export async function render(app, rawId, seq, alive) {
                   ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="전환 멘트에 넣기">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
                 </div>` : ''}
                 <textarea class="inp note-inp" data-f="transition_note" maxlength="1000" placeholder="전환 멘트·연주 지시 (예: 후렴 2번 반복 후 조용히 기도)">${esc(it.transition_note ?? '')}</textarea>
+                <div class="yt-box">
+                  <label class="small" for="yt-${it.id}">참고 유튜브 링크</label>
+                  <div class="row tight">
+                    <input class="inp grow" id="yt-${it.id}" data-f="youtube_url" maxlength="500" value="${esc(it.youtube_url ?? '')}" placeholder="https://www.youtube.com/watch?v=…">
+                    <button type="button" class="btn sm" data-yt-find>🔍 유튜브 찾기</button>
+                    ${sheetButtonHtml(it.title, key)}
+                  </div>
+                  ${safeHttpUrl(it.youtube_url)
+                    ? `<a class="yt-open small" href="${esc(safeHttpUrl(it.youtube_url))}" target="_blank" rel="noopener noreferrer">▶ 참고 영상 열기</a>`
+                    : `<span class="small muted">영상을 넣으면 팀원 공유 화면에도 ‘▶ 참고 영상’으로 보입니다.</span>`}
+                </div>
                 ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
               </div>
             </details>
@@ -296,6 +310,7 @@ export async function render(app, rawId, seq, alive) {
     const f = el.dataset.f;
     let v = el.value;
     if (f === 'bpm') v = v === '' ? null : Math.max(20, Math.min(300, Math.round(Number(v))));
+    if (f === 'youtube_url') v = normalizeYoutubeUrl(v);
     if (f === 'transition_note' || f === 'title') v = v === '' ? (f === 'title' ? '' : null) : v;
     if (f === 'title' && !v) return;
     if (f === 'song_form') {
@@ -346,6 +361,7 @@ export async function render(app, rawId, seq, alive) {
     const sheetOpen = e.target.closest('[data-sheet-open]');
     const sheetBtn = e.target.closest('[data-sheet]');
     const sheetClear = e.target.closest('[data-sheet-clear]');
+    const ytFind = e.target.closest('[data-yt-find]');
     const formChip = e.target.closest('[data-form-chip]');
     const formDel = e.target.closest('[data-form-del]');
     const formReset = e.target.closest('[data-form-reset]');
@@ -404,6 +420,21 @@ export async function render(app, rawId, seq, alive) {
       else openModal(`${it.title} 악보`, `<img src="${esc(url)}" alt="${esc(it.title)} 악보">`);
     } else if (sheetBtn) {
       pickSheet(it);
+    } else if (ytFind) {
+      const input = card.querySelector('input[data-f="youtube_url"]');
+      const song = songById(it.song_id);
+      openYoutubePicker({
+        title: it.title,
+        artist: song?.artist ?? '',
+        key: keyOf(it),
+        current: it.youtube_url ?? '',
+        onPick: (url) => {
+          it.youtube_url = url;
+          if (input) input.value = url;
+          queue('item', it.id, { youtube_url: url });
+          paintItems();
+        },
+      });
     } else if (sheetClear) {
       if (!window.confirm('이 콘티에서만 쓰는 악보를 뺄까요? (보관함 악보는 그대로 남습니다)')) return;
       try {
@@ -449,6 +480,7 @@ export async function render(app, rawId, seq, alive) {
         title: song.title,
         song_key: song.default_key ?? null,
         bpm: song.bpm ?? null,
+        youtube_url: song.youtube_url ?? null,
         sheet_path: song.sheet_path ?? null,
         sheet_mime: song.sheet_mime ?? null,
         sheet_share_url: song.sheet_share_url ?? null,
@@ -513,16 +545,26 @@ export async function render(app, rawId, seq, alive) {
   function pickSheet(it) {
     openModal('악보 올리기', `
       <p class="small">'${esc(it.title)}'에 쓸 악보를 올립니다. 보관함 악보와 별개로 이 콘티에서만 바뀝니다.</p>
+      <div class="paste-zone" data-paste-zone tabindex="0" role="button" aria-label="클립보드 이미지 붙여넣기">
+        <b>📋 악보 이미지 붙여넣기</b>
+        <span class="small">악보를 캡처한 뒤 이 창에서 <b>Ctrl+V</b> — 붙여넣으면 바로 올라갑니다.</span>
+        <span class="small muted" id="ps-note">휴대폰에서는 아래 ‘파일 선택’으로 골라 주세요.</span>
+      </div>
       <div class="field"><label for="ps-file">이미지(PNG·JPG·WebP) 또는 PDF, 10MB까지</label>
         <input class="inp" id="ps-file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"></div>
     `, {
       footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="ps-save">올리기</button>`,
       onMount(root) {
         const btn = root.querySelector('#ps-save');
-        btn.addEventListener('click', async () => {
-          const file = root.querySelector('#ps-file').files?.[0];
-          if (!file) { toast('파일을 골라 주세요.', 'err'); return; }
+        const note = root.querySelector('#ps-note');
+        const fileEl = root.querySelector('#ps-file');
+        root.querySelector('[data-paste-zone]')?.addEventListener('click', () => fileEl.click());
+        let busy = false;
+        const apply = async (file) => {
+          if (busy) return;
+          busy = true;
           btn.disabled = true;
+          if (note) note.textContent = `${file.name} 올리는 중…`;
           try {
             const up = await uploadSheet(file, S.user);
             const patch = { sheet_path: up.path, sheet_mime: up.mime, sheet_share_url: null, sheet_share_exp: null };
@@ -536,9 +578,18 @@ export async function render(app, rawId, seq, alive) {
             paintItems(); renderShare();
             toast('악보를 올렸습니다.');
           } catch (err) {
+            busy = false;
             btn.disabled = false;
+            if (note) note.textContent = err.message;
             toast(`올리지 못했습니다: ${err.message}`, 'err');
           }
+        };
+        // 캡처한 악보를 Ctrl+V 로 붙여넣으면 바로 Storage 에 올려 이 곡에 적용한다
+        mountSheetPaste(root, (file) => { void apply(file); });
+        btn.addEventListener('click', () => {
+          const file = fileEl.files?.[0];
+          if (!file) { toast('파일을 골라 주세요.', 'err'); return; }
+          void apply(file);
         });
       },
     });
@@ -650,7 +701,7 @@ export async function render(app, rawId, seq, alive) {
     const btn = e.currentTarget;
     btn.disabled = true;
     const old = btn.textContent;
-    btn.textContent = '초안 만드는 중… (10~30초)';
+    btn.textContent = '초안·영상 찾는 중… (20~40초)';
     aiOut.innerHTML = '';
     try {
       const res = await aiDraft({
@@ -672,6 +723,7 @@ export async function render(app, rawId, seq, alive) {
               ${it.song_form ? `<div class="ai-form">${esc(it.song_form)}</div>` : ''}
               ${it.reason ? `<div class="why">${esc(it.reason)}</div>` : ''}
               ${it.transition ? `<div class="tr">→ ${esc(it.transition)}</div>` : ''}
+              <div class="ai-links">${youtubeButtonHtml(it)}${sheetButtonHtml(it.title, it.key)}</div>
             </div>`).join('')}
           ${res.draft.notes ? `<p class="small muted">${esc(res.draft.notes)}</p>` : ''}
           <button type="button" class="btn ok" id="ai-apply">선택한 곡 콘티에 넣기</button>
@@ -711,6 +763,7 @@ export async function render(app, rawId, seq, alive) {
           sheet_mime: match?.sheet_mime ?? null,
           sheet_share_url: match?.sheet_share_url ?? null,
           sheet_share_exp: match?.sheet_share_exp ?? null,
+          youtube_url: d.youtube_url || match?.youtube_url || null,
         });
         E.items.push(row);
         await attachShareSheet(row);

@@ -5,10 +5,12 @@
 // 주소: https://psupfmarnyxontorftio.supabase.co/functions/v1/conti-fn/<경로>
 //   GET  /health           DB·AI·메일 준비 상태 (허브 운영 현황이 읽는 표준 모양 + 표 준비 여부)
 //   GET  /hello            부른 사람(user)과 비밀값 설정 여부
-//   GET  /shared/:token    공유 링크(#/share/<token>)용 공개 읽기 — 로그인 없이 콘티 순서·Key·BPM·전환 멘트·악보 링크
-//   POST /ai/draft         (로그인 필요) 예배 주제·분위기·시간으로 콘티 초안 추천
+//   GET  /shared/:token    공유 링크(#/share/<token>)용 공개 읽기 — 로그인 없이 콘티 순서·Key·BPM·전환 멘트·악보·참고 영상
+//   POST /ai/draft         (로그인 필요) 예배 주제·분위기·시간으로 콘티 초안 추천 + 곡마다 유튜브 영상 찾기
+//   POST /youtube/search   (로그인 필요) 곡명·아티스트로 유튜브 영상 최대 5건 (실패하면 검색 주소 폴백)
 import postgres from 'npm:postgres@3.4.5';
 import { askHubAi, checkHubAuth, healthJson, type HubUser } from './lib/hub.ts';
+import { findYoutubeVideos, youtubeQuery, youtubeSearchUrl } from './lib/youtube.ts';
 
 const FN = 'conti-fn';
 const SCHEMA = 'conti';
@@ -97,7 +99,11 @@ Deno.serve(async (req) => {
           to_regclass('conti.contis') is not null as contis,
           to_regclass('conti.conti_items') is not null as items`;
         const ready = Boolean(t?.songs && t?.contis && t?.items);
-        return json(req, ready ? 200 : 503, healthJson(ready, { ai_hub: Boolean(secret('AI_TOKEN')), tables: ready }));
+        return json(req, ready ? 200 : 503, healthJson(ready, {
+          ai_hub: Boolean(secret('AI_TOKEN')),
+          tables: ready,
+          youtube_api_key: Boolean(secret('YOUTUBE_API_KEY')),
+        }));
       } catch {
         return json(req, 503, healthJson(false));
       }
@@ -114,7 +120,7 @@ Deno.serve(async (req) => {
         from ${db(SCHEMA)}.contis where share_token = ${token} and is_shared = true limit 1`;
       if (!c) return json(req, 404, { error: '공유가 끝났거나 없는 콘티입니다.' });
       const rows = await db`select i.position, i.title, i.song_key, i.bpm, i.song_form, i.transition_note,
-          i.sheet_mime, i.sheet_share_url, i.sheet_share_exp, s.lyrics, s.artist
+          i.youtube_url, i.sheet_mime, i.sheet_share_url, i.sheet_share_exp, s.lyrics, s.artist
         from ${db(SCHEMA)}.conti_items i
         left join ${db(SCHEMA)}.songs s on s.id = i.song_id
         where i.conti_id = ${c.id} order by i.position asc, i.id asc`;
@@ -128,6 +134,7 @@ Deno.serve(async (req) => {
           bpm: r.bpm == null ? null : Number(r.bpm),
           song_form: r.song_form == null ? null : String(r.song_form),
           transition_note: r.transition_note == null ? null : String(r.transition_note),
+          youtube_url: r.youtube_url == null ? null : String(r.youtube_url),
           lyrics: r.lyrics == null ? null : String(r.lyrics),
           artist: r.artist == null ? null : String(r.artist),
           sheet_mime: r.sheet_mime == null ? null : String(r.sheet_mime),
@@ -147,7 +154,33 @@ Deno.serve(async (req) => {
 
     const user = await getUser(req);
     if (path === '/hello') {
-      return json(req, 200, { app: SCHEMA, user, ai_token_set: Boolean(secret('AI_TOKEN')), time: new Date().toISOString() });
+      return json(req, 200, {
+        app: SCHEMA, user, ai_token_set: Boolean(secret('AI_TOKEN')),
+        youtube_api_key: Boolean(secret('YOUTUBE_API_KEY')), time: new Date().toISOString(),
+      });
+    }
+
+    // 곡명·아티스트로 유튜브 영상 찾기 — AI 초안 카드의 '🔍 유튜브 찾기'가 쓴다
+    if (path === '/youtube/search' || path === '/youtube') {
+      if (req.method !== 'POST') return json(req, 405, { error: 'POST 로 불러 주세요.' });
+      if (!user) return json(req, 401, { error: '로그인이 필요합니다.' });
+      const raw = await req.text();
+      if (raw.length > 8_000) return json(req, 413, { error: '요청이 너무 큽니다.' });
+      let b: Record<string, unknown>;
+      try { b = JSON.parse(raw || '{}') as Record<string, unknown>; } catch { return json(req, 400, { error: 'JSON 형식이 아닙니다.' }); }
+      const q = youtubeQuery(b.title, b.artist) || clip(b.q, 120);
+      if (!q) return json(req, 400, { error: '곡명을 적어 주세요.' });
+      const { videos, source } = await findYoutubeVideos(q, 5);
+      return json(req, 200, {
+        ok: true,
+        query: q,
+        source,
+        search_url: youtubeSearchUrl(q),
+        items: videos,
+        note: videos.length
+          ? undefined
+          : '유튜브에서 바로 찾지 못했습니다. 검색 결과를 새 탭에서 열어 골라 주세요.',
+      });
     }
 
     if (path === '/ai/draft' || path === '/ai') {
@@ -239,7 +272,23 @@ Deno.serve(async (req) => {
         };
       }).filter((x) => x.title);
       if (!items.length) return json(req, 502, { error: 'AI가 곡을 제안하지 못했습니다. 조건을 조금 바꿔 다시 시도해 주세요.' });
-      return json(req, 200, { draft: { items, notes: clip(d.notes, 1200) }, model: ai.model, provider: ai.provider, tokens: ai.tokens });
+      // 추천 곡마다 유튜브 영상을 찾아 함께 보낸다 (영상이 없으면 검색 주소만 — 초안은 그대로 쓸 수 있다)
+      // 유튜브에 한꺼번에 너무 많이 묻지 않도록 4곡씩 나눠 찾는다
+      const withVideo: Array<(typeof items)[number] & { youtube_url: string | null; youtube_title: string | null; youtube_search_url: string }> = [];
+      for (let i = 0; i < items.length; i += 4) {
+        const chunk = await Promise.all(items.slice(i, i + 4).map(async (it) => {
+          const q = youtubeQuery(it.title, it.artist);
+          let url: string | null = null;
+          let title: string | null = null;
+          try {
+            const { videos } = await findYoutubeVideos(q, 1);
+            if (videos[0]) { url = videos[0].url; title = videos[0].title || null; }
+          } catch { /* 영상 찾기는 실패해도 초안을 막지 않는다 */ }
+          return { ...it, youtube_url: url, youtube_title: title, youtube_search_url: youtubeSearchUrl(q) };
+        }));
+        withVideo.push(...chunk);
+      }
+      return json(req, 200, { draft: { items: withVideo, notes: clip(d.notes, 1200) }, model: ai.model, provider: ai.provider, tokens: ai.tokens });
     }
 
     return json(req, 404, { error: '없는 경로입니다.' });

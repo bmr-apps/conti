@@ -134,6 +134,7 @@ export async function duplicateConti(id) {
       bpm: it.bpm,
       song_form: it.song_form,
       transition_note: it.transition_note,
+      youtube_url: it.youtube_url,
       sheet_path: it.sheet_path,
       sheet_mime: it.sheet_mime,
     })));
@@ -220,5 +221,20 @@ export async function aiDraft(payload) {
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `AI 호출에 실패했습니다 (${r.status})`);
+  return j;
+}
+
+// ------------------------------------------------------------------ 유튜브 영상 찾기
+/** 곡명·아티스트로 유튜브 영상 최대 5건을 서버에서 찾는다. 못 찾으면 items: [] + search_url 이 온다 */
+export async function youtubeSearch(payload) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('로그인이 필요합니다.');
+  const r = await fetch(`${FN_URL}/youtube/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+    body: JSON.stringify(payload),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `유튜브 검색에 실패했습니다 (${r.status})`);
   return j;
 }
