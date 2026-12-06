@@ -26,7 +26,99 @@ export function youtubeQuery(title: unknown, artist?: unknown): string {
     .slice(0, 120);
 }
 
+/** 유튜브 주소·영상 ID → 11자 영상 ID (아니면 null) */
+export function parseYoutubeUrl(value: unknown): string | null {
+  const raw = String(value ?? '').replace(/\s+/g, '').slice(0, 500);
+  if (!raw) return null;
+  if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
+  const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+  if (host === 'youtu.be') {
+    const id = u.pathname.split('/').filter(Boolean)[0] ?? '';
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+  if (!['youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(host)) return null;
+  if (u.pathname === '/watch') {
+    const id = u.searchParams.get('v') ?? '';
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+  const m = /^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})(?:[/?#]|$)/.exec(u.pathname);
+  return m ? m[1] : null;
+}
+
+export type YoutubeMeta = { videoId: string; url: string; title: string; channel: string; pageTitle: string; description: string };
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" };
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (m, code: string) => {
+      if (code[0] === '#') {
+        const n = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+        return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+      }
+      return ENTITIES[code.toLowerCase()] ?? m;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 유튜브 영상의 기본 정보(제목·채널·설명)를 읽는다.
+ * oEmbed(JSON)와 watch 페이지(HTML)를 동시에 3초씩 시도해, 한쪽만 되어도 쓴다.
+ */
+export async function readYoutubeMeta(videoId: string): Promise<YoutubeMeta> {
+  const url = youtubeWatchUrl(videoId);
+  const meta: YoutubeMeta = { videoId, url, title: '', channel: '', pageTitle: '', description: '' };
+
+  const oembed = (async () => {
+    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, {
+      headers: { 'user-agent': UA, 'accept-language': 'ko-KR,ko;q=0.9' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!r.ok) { await r.body?.cancel(); throw new Error(`oEmbed ${r.status}`); }
+    const j = await r.json() as { title?: string; author_name?: string };
+    meta.title = clean(j.title);
+    meta.channel = clean(j.author_name);
+  })().catch((e) => console.warn('youtube-oembed', String((e as Error)?.message ?? e).slice(0, 120)));
+
+  const page = (async () => {
+    const r = await fetch(url, {
+      headers: { 'user-agent': UA, 'accept-language': 'ko-KR,ko;q=0.9' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!r.ok) { await r.body?.cancel(); throw new Error(`YouTube ${r.status}`); }
+    const html = (await r.text()).slice(0, 2_000_000);
+    const t = /<title>([^<]{1,300})<\/title>/i.exec(html);
+    if (t) {
+      const pageTitle = decodeEntities(t[1]).replace(/\s*-\s*YouTube\s*$/i, '').trim();
+      if (pageTitle && pageTitle !== 'YouTube') meta.pageTitle = pageTitle;
+    }
+    const d = /<meta[^>]+name=["']description["'][^>]+content=["']([^"']{0,2000})["']/i.exec(html)
+      ?? /<meta[^>]+content=["']([^"']{0,2000})["'][^>]+name=["']description["']/i.exec(html);
+    if (d) {
+      const desc = decodeEntities(d[1]);
+      if (!isGenericDescription(desc)) meta.description = desc;
+    }
+    // 플레이어 응답의 긴 설명(있으면 메타 설명보다 자세하다)
+    const sd = /"shortDescription":"((?:[^"\\]|\\.){0,6000})"/.exec(html);
+    if (sd) {
+      try {
+        const long = String(JSON.parse(`"${sd[1]}"`)).replace(/\s+/g, ' ').trim();
+        if (long.length > meta.description.length && !isGenericDescription(long)) meta.description = long.slice(0, 3000);
+      } catch { /* 설명을 못 풀면 메타 설명을 쓴다 */ }
+    }
+  })().catch((e) => console.warn('youtube-page', String((e as Error)?.message ?? e).slice(0, 120)));
+
+  await Promise.allSettled([oembed, page]);
+  if (!meta.title && meta.pageTitle) meta.title = meta.pageTitle;
+  return meta;
+}
+
 const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+// 유튜브가 로그인 없이 보여 주는 봇 차단 페이지의 설명 — 곡 정보로 쓰면 안 된다
+const isGenericDescription = (text: string) =>
+  !text || /^YouTube에서 마음에 드는 동영상/.test(text) || /^Enjoy the videos and music you love/i.test(text);
 const apiKey = () => (Deno.env.get('CONTI_YOUTUBE_API_KEY') ?? '').trim().replace(/^["']+|["']+$/g, '');
 
 const cache = new Map<string, { at: number; found: YtFound }>();

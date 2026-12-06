@@ -40,6 +40,7 @@ export function toast(message, kind = 'ok') {
 
 // ------------------------------------------------------------------ 팝업
 let lastFocus = null;
+let modalKeyOff = null;
 export function openModal(title, bodyHtml, opts = {}) {
   const root = document.getElementById('modal-root');
   if (!root) return null;
@@ -57,7 +58,11 @@ export function openModal(title, bodyHtml, opts = {}) {
   root.hidden = false;
   document.body.classList.add('modal-open');
   root.querySelectorAll('[data-modal-close]').forEach((b) => b.addEventListener('click', closeModal));
-  root.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); }, { once: true });
+  // Escape 는 document 에서 받는다 — 버튼을 누른 뒤 포커스가 빠져도 닫히도록
+  modalKeyOff?.();
+  const onKey = (e) => { if (e.key === 'Escape') closeModal(); };
+  document.addEventListener('keydown', onKey);
+  modalKeyOff = () => { document.removeEventListener('keydown', onKey); modalKeyOff = null; };
   if (typeof opts.onMount === 'function') opts.onMount(root.querySelector('.modal'));
   const first = root.querySelector('input, textarea, select, button.btn');
   first?.focus();
@@ -66,6 +71,7 @@ export function openModal(title, bodyHtml, opts = {}) {
 export function closeModal() {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  modalKeyOff?.();
   root.hidden = true;
   root.innerHTML = '';
   document.body.classList.remove('modal-open');

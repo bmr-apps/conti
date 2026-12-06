@@ -1,7 +1,7 @@
 // 곡 보관함 — 자주 부르는 찬양을 Key·BPM·태그·가사·악보와 함께 저장한다
 import { S } from '../state.js';
 import { esc, ICON, openModal, closeModal, toast } from '../ui.js';
-import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES, youtubeSearch } from '../api.js';
+import { createSong, updateSong, deleteSong, uploadSheet, sheetUrl, deleteSheet, SHEET_TYPES, youtubeSearch, youtubeAnalyze } from '../api.js';
 import { KEYS } from '../keys.js';
 import {
   normalizeYoutubeUrl, safeHttpUrl, mountSheetPaste, sheetSearchUrl, ytSearchUrl,
@@ -151,11 +151,13 @@ function songForm(song) {
     <div class="field"><label for="sf-tags">태그 (쉼표로 구분)</label>
       <input class="inp" id="sf-tags" maxlength="120" value="${esc(tagText)}" placeholder="예: 채플, 감사, 새학기"></div>
     <div class="field"><label for="sf-youtube">참고 유튜브 링크</label>
+      <input class="inp" id="sf-youtube" maxlength="500" value="${esc(song?.youtube_url ?? '')}" placeholder="https://www.youtube.com/watch?v=…">
       <div class="row tight">
-        <input class="inp grow" id="sf-youtube" maxlength="500" value="${esc(song?.youtube_url ?? '')}" placeholder="https://www.youtube.com/watch?v=…">
+        <button type="button" class="btn sm primary" id="sf-ai-fill" title="유튜브 링크를 읽어 빈 칸을 채웁니다">✨ AI로 정보 채우기</button>
         <button type="button" class="btn sm" id="sf-yt-find">🔍 유튜브 찾기</button>
         <a class="btn sm" id="sf-sheet-find" href="${esc(sheetSearchUrl(song?.title ?? '', song?.default_key ?? ''))}" target="_blank" rel="noopener noreferrer">🎼 악보 찾기</a>
       </div>
+      <span class="small muted" id="sf-ai-note"></span>
       <div id="sf-yt-out" class="yt-out" hidden></div>
     </div>
     <div class="field"><label for="sf-lyrics">가사·메모</label>
@@ -179,6 +181,9 @@ function songForm(song) {
       const titleEl = root.querySelector('#sf-title');
       const keyEl = root.querySelector('#sf-key');
       const sheetFind = root.querySelector('#sf-sheet-find');
+      const ytInput = root.querySelector('#sf-youtube');
+      const aiBtn = root.querySelector('#sf-ai-fill');
+      const aiNote = root.querySelector('#sf-ai-note');
       let pastedFile = null;
 
       const refreshSheetHref = () => {
@@ -188,6 +193,47 @@ function songForm(song) {
       keyEl.addEventListener('change', refreshSheetHref);
 
       root.querySelector('[data-paste-zone]')?.addEventListener('click', () => file.click());
+
+      // 유튜브 링크 → AI가 읽은 곡 정보로 빈 칸 채우기 (이미 적은 칸은 그대로)
+      aiBtn.addEventListener('click', async () => {
+        const url = ytInput.value.trim();
+        if (!url) { ytInput.focus(); toast('유튜브 링크를 먼저 붙여넣어 주세요.', 'err'); return; }
+        const hadTitle = Boolean(titleEl.value.trim());
+        const old = aiBtn.textContent;
+        aiBtn.disabled = true;
+        aiBtn.textContent = '영상 읽는 중…';
+        try {
+          const res = await youtubeAnalyze(url);
+          const info = res.info ?? {};
+          const filled = [];
+          const setIfEmpty = (el, value, label) => {
+            if (value == null || value === '' || el.value.trim()) return;
+            el.value = String(value);
+            filled.push(label);
+          };
+          if (!hadTitle && info.title) { titleEl.value = String(info.title); filled.push('제목'); }
+          setIfEmpty(root.querySelector('#sf-artist'), info.artist, '아티스트');
+          if (!keyEl.value && info.default_key) { keyEl.value = String(info.default_key); filled.push('기본 키'); }
+          setIfEmpty(root.querySelector('#sf-bpm'), info.bpm ?? '', 'BPM');
+          setIfEmpty(root.querySelector('#sf-tags'), (info.tags ?? []).join(', '), '태그');
+          setIfEmpty(root.querySelector('#sf-lyrics'), info.lyrics, '가사');
+          refreshSheetHref();
+          if (aiNote) {
+            aiNote.textContent = res.video?.title
+              ? `읽은 영상: ${res.video.title}${res.video.channel ? ` · ${res.video.channel}` : ''}`
+              : '';
+          }
+          const kept = hadTitle && info.title && info.title !== titleEl.value.trim() ? ' (제목은 그대로 두었습니다)' : '';
+          toast(filled.length
+            ? `${filled.join(' · ')} 칸을 채웠습니다.${kept}`
+            : `이미 적힌 칸은 그대로 두었습니다.${kept}`);
+        } catch (e) {
+          toast(e.message, 'err');
+        } finally {
+          aiBtn.disabled = false;
+          aiBtn.textContent = old;
+        }
+      });
 
       const takePasted = (img) => {
         pastedFile = img;

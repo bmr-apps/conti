@@ -238,3 +238,17 @@ export async function youtubeSearch(payload) {
   if (!r.ok) throw new Error(j.error || `유튜브 검색에 실패했습니다 (${r.status})`);
   return j;
 }
+
+/** 유튜브 링크 하나를 읽어 곡 정보(제목·아티스트·Key·BPM·태그·가사)를 AI로 정리해 받는다 */
+export async function youtubeAnalyze(url) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('로그인이 필요합니다.');
+  const r = await fetch(`${FN_URL}/youtube/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+    body: JSON.stringify({ url }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `AI가 곡 정보를 읽지 못했습니다 (${r.status})`);
+  return j;
+}

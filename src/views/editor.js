@@ -8,7 +8,7 @@ import {
 } from '../youtube.js';
 import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
-  createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft,
+  createSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
 } from '../api.js';
 
 const E = { conti: null, items: [], songs: [], seq: 0, folds: new Set() };
@@ -507,26 +507,72 @@ export async function render(app, rawId, seq, alive) {
         <div class="field"><label for="ns-key">키</label><select class="inp" id="ns-key"><option value="">—</option>${KEYS.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
         <div class="field"><label for="ns-bpm">BPM</label><input class="inp" id="ns-bpm" type="number" min="20" max="300"></div>
       </div>
+      <div class="field"><label for="ns-youtube">참고 유튜브 링크 <span class="small muted">(선택)</span></label>
+        <input class="inp" id="ns-youtube" maxlength="500" placeholder="https://www.youtube.com/watch?v=…">
+        <div class="row tight">
+          <button type="button" class="btn sm primary" id="ns-ai-fill" title="유튜브 링크를 읽어 빈 칸을 채웁니다">✨ AI로 정보 채우기</button>
+          <span class="small muted" id="ns-ai-note"></span>
+        </div>
+      </div>
       <p class="small muted">보관함에도 함께 저장됩니다. 악보는 저장한 뒤 곡 카드의 '악보'에서 올릴 수 있습니다.</p>
     `, {
       footer: `<button type="button" class="btn" data-modal-close>취소</button><button type="button" class="btn primary" id="ns-add">곡 만들고 담기</button>`,
       onMount(root) {
+        const titleEl = root.querySelector('#ns-title');
+        const artistEl = root.querySelector('#ns-artist');
+        const keyEl = root.querySelector('#ns-key');
+        const bpmEl = root.querySelector('#ns-bpm');
+        const ytInput = root.querySelector('#ns-youtube');
+        let extra = { tags: [], lyrics: null }; // AI가 찾은 태그·가사는 보관함에 함께 저장한다
+        const aiBtn = root.querySelector('#ns-ai-fill');
+        aiBtn.addEventListener('click', async () => {
+          const url = ytInput.value.trim();
+          if (!url) { ytInput.focus(); toast('유튜브 링크를 먼저 붙여넣어 주세요.', 'err'); return; }
+          const old = aiBtn.textContent;
+          aiBtn.disabled = true;
+          aiBtn.textContent = '영상 읽는 중…';
+          try {
+            const res = await youtubeAnalyze(url);
+            const info = res.info ?? {};
+            const filled = [];
+            if (!titleEl.value.trim() && info.title) { titleEl.value = String(info.title); filled.push('제목'); }
+            if (!artistEl.value.trim() && info.artist) { artistEl.value = String(info.artist); filled.push('아티스트'); }
+            if (!keyEl.value && info.default_key) { keyEl.value = String(info.default_key); filled.push('키'); }
+            if (!bpmEl.value && info.bpm) { bpmEl.value = String(info.bpm); filled.push('BPM'); }
+            extra = { tags: Array.isArray(info.tags) ? info.tags : [], lyrics: info.lyrics || null };
+            if (extra.tags.length) filled.push('태그');
+            if (extra.lyrics) filled.push('가사');
+            root.querySelector('#ns-ai-note').textContent = res.video?.title
+              ? `읽은 영상: ${res.video.title}${res.video.channel ? ` · ${res.video.channel}` : ''}`
+              : '';
+            toast(filled.length ? `${filled.join(' · ')} 칸을 채웠습니다.` : '이미 적힌 칸은 그대로 두었습니다.');
+          } catch (e) {
+            toast(e.message, 'err');
+          } finally {
+            aiBtn.disabled = false;
+            aiBtn.textContent = old;
+          }
+        });
         const btn = root.querySelector('#ns-add');
         btn.addEventListener('click', async () => {
-          const title = root.querySelector('#ns-title').value.trim();
-          if (!title) { root.querySelector('#ns-title').focus(); return; }
+          const title = titleEl.value.trim();
+          if (!title) { titleEl.focus(); return; }
+          const ytUrl = normalizeYoutubeUrl(ytInput.value);
           btn.disabled = true;
           try {
             const song = await createSong({
               title,
-              artist: root.querySelector('#ns-artist').value.trim() || null,
-              default_key: root.querySelector('#ns-key').value || null,
-              bpm: root.querySelector('#ns-bpm').value ? Math.round(Number(root.querySelector('#ns-bpm').value)) : null,
+              artist: artistEl.value.trim() || null,
+              default_key: keyEl.value || null,
+              bpm: bpmEl.value ? Math.round(Number(bpmEl.value)) : null,
+              youtube_url: ytUrl && safeHttpUrl(ytUrl) ? ytUrl : null,
+              tags: extra.tags,
+              lyrics: extra.lyrics,
             });
             S.songs.push(song);
             const row = await addItem({
               conti_id: E.conti.id, song_id: song.id, position: E.items.length, title: song.title,
-              song_key: song.default_key, bpm: song.bpm,
+              song_key: song.default_key, bpm: song.bpm, youtube_url: song.youtube_url,
             });
             E.items.push(row);
             await attachShareSheet(row);

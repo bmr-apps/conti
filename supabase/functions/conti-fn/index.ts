@@ -8,9 +8,10 @@
 //   GET  /shared/:token    공유 링크(#/share/<token>)용 공개 읽기 — 로그인 없이 콘티 순서·Key·BPM·전환 멘트·악보·참고 영상
 //   POST /ai/draft         (로그인 필요) 예배 주제·분위기·시간으로 콘티 초안 추천 + 곡마다 유튜브 영상 찾기
 //   POST /youtube/search   (로그인 필요) 곡명·아티스트로 유튜브 영상 최대 5건 (실패하면 검색 주소 폴백)
+//   POST /youtube/analyze  (로그인 필요) 유튜브 링크의 제목·설명을 읽고 AI로 곡 등록 칸(제목·아티스트·Key·BPM·태그·가사)을 채운다
 import postgres from 'npm:postgres@3.4.5';
 import { askHubAi, checkHubAuth, healthJson, type HubUser } from './lib/hub.ts';
-import { findYoutubeVideos, youtubeQuery, youtubeSearchUrl } from './lib/youtube.ts';
+import { findYoutubeVideos, parseYoutubeUrl, readYoutubeMeta, youtubeQuery, youtubeSearchUrl } from './lib/youtube.ts';
 
 const FN = 'conti-fn';
 const SCHEMA = 'conti';
@@ -82,6 +83,32 @@ function aiPrompt(input: { theme: string; mood: string; minutes: number | null; 
 ${input.library || '(아직 없음)'}
 
 위 조건에 맞는 콘티 초안을 JSON 으로 만들어 줘.`;
+}
+
+// ------------------------------------------------------------------ 유튜브 링크 → 곡 정보
+// 앱의 키 목록(src/keys.js)과 같은 값만 받는다
+const SONG_KEYS = new Set(['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B',
+  'Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm']);
+
+const SONG_SYSTEM = `너는 유튜브 영상 정보를 보고 찬양 곡의 등록 정보를 정리하는 도우미다.
+영상 제목·채널·설명에 실제로 있는 내용만 쓰고, 모르면 비운다. 지어내지 않는다.
+
+반드시 아래 모양의 JSON 만 답한다.
+{"title":"곡명","artist":"아티스트/팀(모르면 빈 문자열)","default_key":"G","bpm":72,"tags":["채플"],"lyrics":""}
+
+- title: 곡 제목만. "(Official)", "[MV]", "가사", "찬양", "워십", 채널 이름 같은 꾸밈말은 뺀다.
+- default_key: 설명에 코드·키가 분명히 있을 때만 앱 키 목록(C, D, E, F, G, A, B, Db, Eb, Gb, Ab, Bb, C#, Am, Em …) 중 하나. 확실하지 않으면 빈 문자열.
+- bpm: 영상 설명에 숫자로 적혀 있을 때만 정수. 모르면 null.
+- tags: 예배 용도·주제 낱말 0~4개 (예: 채플, 감사, 결단, 파송, 새학기, 기도).
+- lyrics: 설명에 가사가 실제로 있을 때만 그대로 적는다(최대 20줄). 없으면 빈 문자열. 절대 지어내지 않는다.`;
+
+function songPrompt(meta: { title: string; channel: string; description: string }) {
+  return `유튜브 영상 정보
+- 영상 제목: ${meta.title || '(없음)'}
+- 채널: ${meta.channel || '(없음)'}
+- 설명: ${meta.description ? meta.description.slice(0, 1800) : '(없음)'}
+
+위 정보로 찬양 곡 등록 칸을 JSON 으로 채워 줘.`;
 }
 
 // ------------------------------------------------------------------ 서버
@@ -180,6 +207,92 @@ Deno.serve(async (req) => {
         note: videos.length
           ? undefined
           : '유튜브에서 바로 찾지 못했습니다. 검색 결과를 새 탭에서 열어 골라 주세요.',
+      });
+    }
+
+    // 유튜브 링크 하나로 곡 등록 칸을 채운다 — 곡 등록/수정 팝업의 '✨ AI로 정보 채우기'
+    if (path === '/youtube/analyze') {
+      if (req.method !== 'POST') return json(req, 405, { error: 'POST 로 불러 주세요.' });
+      if (!user) return json(req, 401, { error: '로그인이 필요합니다.' });
+      const raw = await req.text();
+      if (raw.length > 8_000) return json(req, 413, { error: '요청이 너무 큽니다.' });
+      let b: Record<string, unknown>;
+      try { b = JSON.parse(raw || '{}') as Record<string, unknown>; } catch { return json(req, 400, { error: 'JSON 형식이 아닙니다.' }); }
+      const videoId = parseYoutubeUrl(b.url);
+      if (!videoId) {
+        return json(req, 400, { error: '유튜브 주소가 아닙니다. youtube.com/watch?v=… 또는 youtu.be/… 를 넣어 주세요.' });
+      }
+      if (!secret('AI_TOKEN')) {
+        return json(req, 503, {
+          error: 'AI 도우미가 아직 준비되지 않았습니다 (CONTI_AI_TOKEN 없음). 허브 → 내 서비스 → 이 앱 → 개발자 셀프서비스 → 🤖 앱 AI 에서 토큰을 발급해 주세요.',
+          code: 'ai_token_missing',
+        });
+      }
+
+      const meta = await readYoutubeMeta(videoId);
+      if (!meta.title && !meta.description) {
+        return json(req, 502, { error: '유튜브 영상 정보를 읽지 못했습니다. 잠시 뒤 다시 시도하거나 제목을 직접 적어 주세요.' });
+      }
+
+      const ask = {
+        system: SONG_SYSTEM, prompt: songPrompt(meta), max_tokens: 900, temperature: 0.2,
+        response_mime_type: 'application/json',
+      } as const;
+      const userToken = bearerOf(req);
+      const models = ['gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash'];
+      let lastErr: unknown = null;
+      let ai: Awaited<ReturnType<typeof askHubAi>> | null = null;
+      for (const model of models) {
+        try {
+          ai = await askHubAi({ ...ask, model });
+          break;
+        } catch (e) {
+          lastErr = e;
+          const m = String((e as Error)?.message ?? e);
+          if (/AI 토큰|로그인이 필요|401|권한|거절/i.test(m) && userToken) {
+            try {
+              ai = await askHubAi({ ...ask, model, slug: 'conti' }, { authToken: userToken });
+              break;
+            } catch (e2) { lastErr = e2; }
+          }
+          if (!/모델|model|지원|없는|unknown/i.test(m)) break;
+        }
+      }
+      if (!ai) {
+        const m = String((lastErr as Error)?.message ?? lastErr ?? '');
+        console.error(FN, 'youtube-analyze-ai', m.slice(0, 300));
+        return json(req, 502, { error: `AI가 곡 정보를 정리하지 못했습니다: ${m.slice(0, 200)}` });
+      }
+
+      let info: unknown = null;
+      try { info = JSON.parse(stripFence(ai.text)); } catch { info = null; }
+      if (!info || typeof info !== 'object') {
+        console.error(FN, 'youtube-analyze-json', ai.text.slice(0, 200));
+        return json(req, 502, { error: 'AI 답을 곡 정보로 읽지 못했습니다. 다시 시도해 주세요.' });
+      }
+      const s = info as Record<string, unknown>;
+      const keyRaw = clip(s.default_key, 10);
+      const title = clip(s.title, 120) || meta.title || meta.pageTitle;
+      const out = {
+        title,
+        artist: clip(s.artist, 80),
+        default_key: SONG_KEYS.has(keyRaw) ? keyRaw : null,
+        bpm: int(s.bpm, 20, 300),
+        tags: Array.isArray(s.tags) ? s.tags.map((t) => clip(t, 20)).filter(Boolean).slice(0, 6) : [],
+        lyrics: clip(s.lyrics, 2000),
+      };
+      if (!out.title) return json(req, 502, { error: '곡 제목을 알아내지 못했습니다. 제목을 직접 적어 주세요.' });
+      return json(req, 200, {
+        ok: true,
+        video: {
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: meta.title || meta.pageTitle,
+          channel: meta.channel,
+        },
+        info: out,
+        model: ai.model,
+        provider: ai.provider,
       });
     }
 
