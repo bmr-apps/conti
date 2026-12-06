@@ -345,6 +345,8 @@ body.modal-open { overflow: hidden; }
   .lib-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .conti-grid { grid-template-columns: 1fr; }
   .account .who { display: none; }
+  .editor-head .row { display: grid; grid-template-columns: 1fr 1fr; }
+  .editor-head .row .btn { justify-content: center; }
   .song-card .thumb-wrap { height: 110px; }
   .stage-main { padding: 12px 12px 6px; }
   .stage-nav .btn { font-size: 15px; }

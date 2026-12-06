@@ -200,8 +200,8 @@ export async function render(app, rawId, seq, alive) {
               <button type="button" class="btn sm" data-sheet>${ICON.image} 악보</button>
               <span class="key-diff">${esc(diff)}</span>
             </div>
-            ${chords.length ? `<div class="chordline" aria-label="지금 키의 기본 코드">
-              ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="눌러서 복사">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
+            ${chords.length ? `<div class="chordline" aria-label="지금 키의 기본 코드 — 누르면 전환 멘트에 들어갑니다">
+              ${chords.map((c) => `<button type="button" data-chord="${esc(c.chord)}" title="전환 멘트에 넣기">${esc(c.deg)} ${esc(c.chord)}</button>`).join('')}
             </div>` : ''}
             <textarea class="inp note-inp" data-f="transition_note" maxlength="1000" placeholder="전환 멘트·연주 지시 (예: 후렴 2번 반복 후 조용히 기도)">${esc(it.transition_note ?? '')}</textarea>
             ${it.sheet_path ? `<div class="sheet-row"><span>악보 · ${esc(it.sheet_mime === 'application/pdf' ? 'PDF' : '이미지')}</span><button type="button" class="btn sm" data-sheet-open>미리보기</button><button type="button" class="btn sm" data-sheet-clear>빼기</button></div>` : ''}
@@ -272,8 +272,19 @@ export async function render(app, rawId, seq, alive) {
         toast('콘티에서 뺐습니다.');
       } catch (err) { toast(`빼지 못했습니다: ${err.message}`, 'err'); }
     } else if (chord) {
+      // 코드 메모: 누른 코드를 이 곡의 전환 멘트 끝에 붙인다 (저장도 함께)
+      const ta = card.querySelector('textarea[data-f="transition_note"]');
       const text = chord.dataset.chord;
-      try { await navigator.clipboard.writeText(text); toast(`${text} 를 복사했습니다.`); } catch { toast(text); }
+      if (ta) {
+        const next = (ta.value.trimEnd() ? `${ta.value.trimEnd()} ` : '') + text;
+        ta.value = next;
+        it.transition_note = next;
+        queue('item', it.id, { transition_note: next });
+        ta.focus();
+        toast(`${text} 를 전환 멘트에 넣었습니다.`);
+      } else {
+        toast(text);
+      }
     } else if (sheetOpen) {
       const url = await sheetUrl(it.sheet_path, 600);
       if (!url) { toast('악보 주소를 만들지 못했습니다.', 'err'); return; }
