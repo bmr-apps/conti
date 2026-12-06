@@ -99,6 +99,12 @@ cd supabase/functions && deno check */index.ts
   - 인쇄: 4페이지 모두 상단 표 폭 동일, 페이지 높이 280mm·넘침 0, 악보가 본문 영역을 최대 크기로 채움, `page.pdf()` A4 **4장**
   - 데스크톱·모바일 가로 넘침 0, 콘솔·페이지 오류 0
 - 캡처: `browser/conti-v4-print-desktop.png`, `conti-v4-print.pdf`, `conti-v4-sheet-modal.png`, `conti-v4-library-modal.png`
+- **실서버(배포본) v4** — `https://apps.bmrschool.net/conti/#/conti/1` 에서 확인:
+  - Actions DB 반영 `20261207080000_conti_song_form_sheet_link.sql … 1개 적용했습니다`
+  - 2번 곡 악보를 **bibletoppt 338장 고화질 JPG(1435×2100, 300dpi, G코드)** 로 교체하고 ‘보관함에도 함께 저장’ 켜서 업로드 → 보관함에도 반영, 3번 곡 악보(`draw-me-close-g`)도 보관함에 반영
+  - 1·2·3번 곡 송폼을 곡 카드의 `보관함에 송폼 저장` 으로 보관함에 저장, 보관함 카드에 ‘송폼’ 줄 표시, 세 곡 모두 `악보 · 이미지 · 보관함 연동`
+  - `#/conti/1/print` 인쇄: Chrome `window.print()` PDF **3장(A4 595×842pt)**, 페이지마다 상단 표 전체 폭 동일, 2번 곡 악보 원본 1435×2100 이 페이지 본문 높이를 꽉 채워 렌더(– 캡처: `browser/conti-v4-live-print-p1~p3.png`, `conti-v4-live-print-*.png`, `downloads/별무리 교회 주일 예배 · 인쇄.pdf`)
+  - `conti-fn /health` 200 · `tables: true` (서버 함수는 바뀐 것이 없어 함수 워크플로는 실행되지 않음 — Pages 배포·공용 주소 점검은 success)
 
 - **v1** — 로컬 빌드 + 모의 세션 E2E 41항목: 콘티 생성·곡 담기·순서·Key 이조·자동 저장·AI 초안 반영·공유 링크·곡 추가(악보 업로드)·공유 뷰·인쇄표·현장 모드·모바일 넘침 0.
 - **v2 (송폼·콘티표·1곡 1페이지)** — 로컬 빌드 + 모의 세션 E2E **76항목 통과**:
