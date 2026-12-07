@@ -107,6 +107,11 @@ cd supabase/functions && deno check */index.ts
   - 자주 쓰는 이름 칩: 지난 콘티 인도 이름이 칩으로, 누르면 이름 입력 + 인도자 칸 연동, 이미 적힌 이름은 빠짐, 저장한 프리셋의 이름도 칩에 반영
   - 데스크톱·모바일 가로 넘침 0, 콘솔·페이지 오류 0
   - 캡처: `browser/conti-v7-preset-save.png`, `conti-v7-preset-load.png`, `conti-v7-preset-empty.png`, `conti-v7-team-card.png`, `conti-v7-team-mobile.png`
+- **실서버(배포본) v7** — `https://apps.bmrschool.net/conti/#/conti/1` 에서 확인:
+  - Actions: DB 반영 `20261207153000_conti_team_presets.sql … 1개 적용했습니다`, `GitHub Pages 배포`·`공용 주소 점검` success (서버 함수는 바뀐 것이 없어 실행 없음)
+  - 실제 로그인 상태: 팀원 카드에 `💾 팀 프리셋 저장`·`📂 팀 프리셋 불러오기`, 저장 창에 지금 팀 9명(인도 조은길 … 싱어(여) 박은주, 김지현) 칩 미리보기, 불러오기 창은 `아직 저장한 팀 프리셋이 없습니다` — **저장하지 않고 닫아 실 DB에는 쓰지 않음**(콘티 1의 팀원 9명 그대로)
+  - 배포 번들(`index-CLuGXlCl.js`) + 모의 세션(실제 CSP)으로 데스크톱·모바일(390) **45항목 통과**: 9명 저장(POST)·불러오기(PATCH)·이름 바꾸기(PATCH), 가로 넘침 0, 콘솔 오류 0 — 실서버 DB에는 쓰지 않음(모의 REST)
+  - 캡처: `browser/conti-v7-live-team-desktop-*.png`, `conti-v7-live-preset-empty-desktop-*.png`, `conti-v7-live-preset-save-desktop-*.png`, `conti-v7-live-team-mobile.png`, `conti-v7-live-load-desktop.png`, `conti-v7-live-load-mobile.png`, `conti-v7-live-save-desktop.png`, `conti-v7-live-save-mobile.png`
 - **v6 (팀원 배정 · 카톡 안내문 복사)** — 로컬 빌드 + 모의 세션 E2E **193항목 통과**:
   - 편집기 `팀원 배정` 카드: 인도자 칸의 이름이 `인도` 줄로 기본 입력, 나머지 역할 프리셋 8개(`Key1`·`Key2`·`드럼`·`어쿠스틱`·`일렉`·`베이스`·`싱어(남)`·`싱어(여)`), 역할 추가·삭제·이름 수정, 자동 저장(`conti.contis.team_roles`), 인도자 칸 ↔ 인도 줄 양방향 연동
   - `직전 콘티에서 불러오기`(팀원이 적힌 가장 최근 콘티), `지난 안내문 붙여넣기`(`역할: 이름` 줄만 읽고 곡 줄·URL 무시), `비우기`
