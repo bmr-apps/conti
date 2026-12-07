@@ -106,6 +106,17 @@ cd supabase/functions && deno check */index.ts
   - `#/conti/1/print` 인쇄: Chrome `window.print()` PDF **3장(A4 595×842pt)**, 페이지마다 상단 표 전체 폭 동일, 2번 곡 악보 원본 1435×2100 이 페이지 본문 높이를 꽉 채워 렌더(– 캡처: `browser/conti-v4-live-print-p1~p3.png`, `conti-v4-live-print-*.png`, `downloads/별무리 교회 주일 예배 · 인쇄.pdf`)
   - `conti-fn /health` 200 · `tables: true` (서버 함수는 바뀐 것이 없어 함수 워크플로는 실행되지 않음 — Pages 배포·공용 주소 점검은 success)
 
+- **v5 (주제·본문 여러 줄 입력칸)** — 로컬 빌드 + 모의 세션 E2E **182항목 통과**:
+  - 편집기 `주제·본문`이 `<textarea rows=4>`(폭 전체, 글자 수 500)로 바뀌어 160자 본문이 잘리지 않고 5~6줄로 보임, 쓴 만큼 높아지고 `resize: vertical`로 손으로도 늘림
+  - 긴 본문 입력·엔터 줄바꿈·자동 저장(DB 반영)·새로고침 유지, AI 선곡 초안의 `예배 주제·본문`도 `<textarea rows=3>`(600자)로 확대, AI 초안 요청에 긴 본문이 그대로 전달
+  - 모바일(390) 편집기에서 주제·본문이 카드 폭 전체·3줄 이상, 가로 넘침 0, 콘솔·페이지 오류 0
+  - 캡처: `browser/conti-theme-editor-head-desktop.png`, `conti-theme-editor-head-mobile.png`, `conti-theme-ai-panel-desktop.png`, `conti-theme-ai-panel-mobile.png`
+- **실서버(배포본) v5** — `https://apps.bmrschool.net/conti/#/conti/1` 에서 확인:
+  - Actions(`GitHub Pages 배포`·`공용 주소 점검`) success, 배포 번들 `index-FEOzlFMn.js`·`index-C9Pct25P.css` 에 `theme-inp`·`ai-theme-inp`·`.field-wide` 포함
+  - 실제 로그인 상태의 `conti/1`: 주제·본문이 4줄 textarea(118px)로 160자 본문을 안쪽 스크롤 없이 표시, 한 글자 입력 → `저장됨 09:40` → 되돌리기 → 새로고침해도 160자 그대로 유지
+  - 실서버 배포 번들 + 모의 세션(실제 CSP)으로 데스크톱·모바일(390) 22항목 통과, 모바일에서 160자 본문이 6줄로 전부 보이고 가로 넘침·콘솔 오류 0
+  - 캡처: `browser/conti-theme-real-live-head-desktop-*.png`, `conti-theme-live-mobile-editor-head.png`, `conti-theme-live-mobile-ai-card.png`
+
 - **v1** — 로컬 빌드 + 모의 세션 E2E 41항목: 콘티 생성·곡 담기·순서·Key 이조·자동 저장·AI 초안 반영·공유 링크·곡 추가(악보 업로드)·공유 뷰·인쇄표·현장 모드·모바일 넘침 0.
 - **v2 (송폼·콘티표·1곡 1페이지)** — 로컬 빌드 + 모의 세션 E2E **76항목 통과**:
   - 송폼 칩 14개 조립(`*2`·`(BREAK)` 붙임, `← 지우기`가 붙은 조각만 떼기, 직접 입력 정규화), 곡 카드 요약과 편집기 콘티표 실시간 반영, 송폼 자동 저장
