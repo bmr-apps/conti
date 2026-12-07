@@ -8,7 +8,7 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 | 화면 | 주소 | 하는 일 |
 |---|---|---|
 | 콘티 목록 | `#/` | 날짜·예배 종류·검색으로 콘티 찾기, 새 콘티, **이전 콘티 복제** |
-| 콘티 편집 | `#/conti/<id>` | 곡 담기·순서(▲▼)·**Key 이조(−/+, 원키 대비 도수)**·**송폼(빠른 버튼 + 직접 입력, `Key 곡명 : 송폼` 미리보기)**·BPM·전환 멘트·악보(코드 버튼은 전환 멘트에 기록), **곡마다 참고 유튜브 링크(🔍 유튜브 찾기)·🎼 악보 찾기**, **악보를 올릴 때 곡 보관함 기본 악보에도 함께 저장**, **곡 카드에서 보관함에 송폼 저장**, AI 선곡 초안, 팀 공유. 맨 위에 **콘티 요약 표 미리보기** |
+| 콘티 편집 | `#/conti/<id>` | 곡 담기·순서(▲▼)·**Key 이조(−/+, 원키 대비 도수)**·**송폼(빠른 버튼 + 직접 입력, `Key 곡명 : 송폼` 미리보기)**·BPM·전환 멘트·악보(코드 버튼은 전환 멘트에 기록), **곡마다 참고 유튜브 링크(🔍 유튜브 찾기)·🎼 악보 찾기**, **악보를 올릴 때 곡 보관함 기본 악보에도 함께 저장**, **곡 카드에서 보관함에 송폼 저장**, **팀원 배정(역할 프리셋·직전 콘티/지난 안내문에서 채우기)**, **📋 안내문 복사(카톡·문자 형식 미리보기·수정·복사)**, AI 선곡 초안, 팀 공유. 맨 위에 **콘티 요약 표 미리보기** |
 | 곡 보관함 | `#/library` | 곡 제목·아티스트·기본 키·BPM·**기본 송폼(빠른 버튼)**·태그·가사·**참고 유튜브 링크**·**악보(PNG·JPG·WebP·PDF)** 저장·검색, **유튜브 링크로 ✨ AI 자동 채우기**, **악보 이미지 클립보드 붙여넣기**. 악보를 바꾸면 연동된 콘티 악보도 함께 바뀝니다 |
 | 공유 뷰 | `#/share/<token>` | **로그인 없이** 맨 위 콘티표(제목 + `Key 곡명 : 송폼`, 줄을 누르면 그 곡으로)와 곡별 악보·송폼·**▶ 참고 영상** 열람 (인쇄/PDF 저장) |
 | 인쇄 | `#/conti/<id>/print` | **1곡 = 1페이지** — 페이지마다 맨 위 점선 콘티표(현재 곡 강조) + 그 곡 악보. `@media print` 로 A4에 맞춰 인쇄·PDF 저장 |
@@ -24,7 +24,7 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 ## 데이터 (`conti` 스키마)
 
 - `conti.songs` — 곡 보관함. `owner` 기본값 `bmr.uid()`, 제목·아티스트·`default_key`·`bpm`·**`default_song_form`(기본 송폼)**·`tags[]`·`lyrics`·`youtube_url`·`sheet_path`·`sheet_mime`·`sheet_name`.
-- `conti.contis` — 콘티. 제목·`service_date`·`worship_type`(채플/수요예배/주일예배/수련회/기도회/기타)·인도자·주제·메모·`share_token`·`is_shared`.
+- `conti.contis` — 콘티. 제목·`service_date`·`worship_type`(채플/수요예배/주일예배/수련회/기도회/기타)·인도자·주제·메모·**`team_roles`(팀원 배정 — `[{"role":"인도","name":"조은길"}, …]`, 순서대로 안내문에 적힌다)**·`share_token`·`is_shared`.
 - `conti.conti_items` — 콘티 안의 곡. `position`, `song_key`(이 콘티에서의 키), `bpm`, **`song_form`(송폼 — 예: `INTRO - V1 - V2 - C - V3 - C*2 - OUTRO`)**, `transition_note`, **`youtube_url`(이 콘티에서 쓰는 참고 영상 — 공유 화면의 ▶ 참고 영상)**, `sheet_path`(콘티 전용 악보 덮어쓰기), **`sheet_sync`(true = 곡 보관함 악보와 연동, false = 이 콘티에서만)**, 공유용 장기 서명 주소 `sheet_share_url`·`sheet_share_exp`.
 
 ### 악보·송폼 연동
@@ -61,7 +61,7 @@ BMR APPS 앱 주소: **https://apps.bmrschool.net/conti/**
 | 경로 | 설명 |
 |---|---|
 | `GET /health` | DB·AI·메일 준비 상태 + 표 3개 준비 여부(`tables`) + 유튜브 API 키 유무(`youtube_api_key`) |
-| `GET /shared/:token` | 공유 콘티 공개 읽기 (곡 목록 + 송폼 + 유효한 악보 주소 + `youtube_url`) |
+| `GET /shared/:token` | 공유 콘티 공개 읽기 (곡 목록 + 송폼 + 유효한 악보 주소 + `youtube_url` + `team` 팀원 목록) |
 | `POST /ai/draft` | 로그인 필요. 예배 주제·분위기·시간·곡 수 + 내 보관함으로 선곡 초안(JSON, 곡마다 `song_form`·`youtube_url`·`youtube_title`·`youtube_search_url` 포함) → 화면에서 골라 한 번에 반영 |
 | `POST /youtube/search` | 로그인 필요. `{title, artist, key}` 로 유튜브 영상 최대 5건(`videoId`·`url`·`title`·`channel`) + `search_url` 반환 (실패해도 `items: []` + 검색 주소) |
 | `POST /youtube/analyze` | 로그인 필요. `{url}` 유튜브 주소 → oEmbed·영상 페이지를 읽고 AI(hub-ai)로 `title`·`artist`·`default_key`·`bpm`·`tags`·`lyrics` 를 정리해 반환 (모르는 값은 빈 칸, 지어내지 않음) |
@@ -91,6 +91,15 @@ cd supabase/functions && deno check */index.ts
 - 브라우저 저장소는 `conti:` 접두어(`src/store.js`), 로그아웃은 `signOut({ scope: 'local' })`.
 
 ## 검증 기록
+
+- **v6 (팀원 배정 · 카톡 안내문 복사)** — 로컬 빌드 + 모의 세션 E2E **193항목 통과**:
+  - 편집기 `팀원 배정` 카드: 인도자 칸의 이름이 `인도` 줄로 기본 입력, 나머지 역할 프리셋 8개(`Key1`·`Key2`·`드럼`·`어쿠스틱`·`일렉`·`베이스`·`싱어(남)`·`싱어(여)`), 역할 추가·삭제·이름 수정, 자동 저장(`conti.contis.team_roles`), 인도자 칸 ↔ 인도 줄 양방향 연동
+  - `직전 콘티에서 불러오기`(팀원이 적힌 가장 최근 콘티), `지난 안내문 붙여넣기`(`역할: 이름` 줄만 읽고 곡 줄·URL 무시), `비우기`
+  - `📋 안내문 복사`: 첫 줄 `2026년 12월 20일 12월 셋째 주 채플`(제목에 날짜가 있으면 겹쳐 쓰지 않음), 곡마다 `Key 곡명 : 송폼` + 바로 아래 유튜브 주소, 빈 줄 뒤 `역할: 이름` 팀원 줄, 끝에 빈 줄 없음, 미리보기 글을 고치면 고친 그대로 클립보드 복사
+  - `공유 링크 포함` 토글: 공유를 켰을 때만 사용 가능, 맨 아래 공유 링크, 선택은 기억(`conti:announce-share`)
+  - 복제한 콘티에 팀원 배정도 함께 복사, 공유 뷰 `#/share/<token>`에 팀원 카드(인쇄에서는 숨김)
+  - 데스크톱·모바일 가로 넘침 0, 콘솔·페이지 오류 0
+  - 캡처: `browser/conti-v6-team-card.png`, `conti-v6-team-mobile.png`, `conti-v6-announce-desktop.png`, `conti-v6-announce-mobile.png`, `conti-v6-announce-share.png`, `conti-v6-editor-desktop.png`
 
 - **v4 (악보·송폼 연동 + 인쇄 레이아웃)** — 로컬 빌드 + 모의 세션 E2E **160항목 통과**:
   - 곡 보관함 `기본 송폼` 입력·빠른 버튼·곡 카드 표시, 콘티에 담을 때 송폼 자동 입력, 곡 카드 `보관함에 송폼 저장` → 보관함 반영

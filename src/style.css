@@ -350,6 +350,23 @@ button.ftab-row:hover { background: #fffbe0; }
 .item.flash { box-shadow: 0 0 0 4px var(--yellow), 4px 4px 0 var(--line); }
 .ai-form { font-size: 12px; font-weight: 850; color: #0a7ec2; letter-spacing: .01em; }
 
+/* ------------------------------------------------------------ 팀원 배정 · 안내문 복사 */
+.team-card { padding: 12px 13px; display: grid; gap: 9px; margin-bottom: 14px; }
+.team-card h3 { font-size: 14.5px; font-weight: 900; display: flex; align-items: center; gap: 6px; }
+.team-rows { display: grid; gap: 6px; }
+.team-row { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+.team-row .team-role { font-weight: 900; }
+.team-row .icon-btn { width: 30px; height: 30px; }
+.team-empty { padding: 2px 0; }
+.team-presets button { font-size: 12px; padding: 3px 8px; }
+.team-tools { align-items: center; }
+.announce-ta { font-size: 13.5px; line-height: 1.55; font-family: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 220px; resize: vertical; }
+.share-team { max-width: 900px; margin: 0 auto 14px; padding: 12px 13px; display: grid; gap: 7px; }
+.share-team h3 { font-size: 14.5px; font-weight: 900; display: flex; gap: 6px; align-items: center; }
+.share-team-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 14px; }
+.team-line { display: flex; gap: 6px; align-items: baseline; font-size: 13px; }
+.team-line b { font-weight: 900; min-width: 56px; }
+
 /* ------------------------------------------------------------ 유튜브·악보 찾기 */
 .ai-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .yt-btn .yt-ico { color: var(--coral); font-size: 11px; line-height: 1; }
@@ -454,6 +471,8 @@ button.ftab-row:hover { background: #fffbe0; }
   .ftab-row { font-size: 11.5px; }
   .form-inp { font-size: 13px; }
   .form-chips button { font-size: 11px; padding: 2px 6px; }
+  .team-row { grid-template-columns: 96px minmax(0, 1fr) 30px; }
+  .announce-ta { font-size: 12.5px; min-height: 180px; }
   .share-wrap .shared-song .form-big { font-size: 13px; }
   .yt-btn .yt-label { max-width: 150px; }
   .yt-box .row .btn { font-size: 12px; }

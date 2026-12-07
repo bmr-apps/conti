@@ -5,7 +5,7 @@
 // 주소: https://psupfmarnyxontorftio.supabase.co/functions/v1/conti-fn/<경로>
 //   GET  /health           DB·AI·메일 준비 상태 (허브 운영 현황이 읽는 표준 모양 + 표 준비 여부)
 //   GET  /hello            부른 사람(user)과 비밀값 설정 여부
-//   GET  /shared/:token    공유 링크(#/share/<token>)용 공개 읽기 — 로그인 없이 콘티 순서·Key·BPM·전환 멘트·악보·참고 영상
+//   GET  /shared/:token    공유 링크(#/share/<token>)용 공개 읽기 — 로그인 없이 콘티 순서·Key·BPM·전환 멘트·악보·참고 영상·팀원
 //   POST /ai/draft         (로그인 필요) 예배 주제·분위기·시간으로 콘티 초안 추천 + 곡마다 유튜브 영상 찾기
 //   POST /youtube/search   (로그인 필요) 곡명·아티스트로 유튜브 영상 최대 5건 (실패하면 검색 주소 폴백)
 //   POST /youtube/analyze  (로그인 필요) 유튜브 링크의 제목·설명을 읽고 AI로 곡 등록 칸(제목·아티스트·Key·BPM·태그·가사)을 채운다
@@ -43,6 +43,18 @@ const route = (req: Request) => {
   return (i < 0 ? '/' : p.slice(i + FN.length + 1)).replace(/\/+$/, '') || '/';
 };
 const clip = (v: unknown, max: number) => String(typeof v === 'string' ? v : '').trim().slice(0, max);
+// jsonb 팀원 배정([{role,name}, …])을 공유 화면용으로 다듬는다 — 이름이 있는 줄만
+const teamOf = (v: unknown) => {
+  let list: unknown = v;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { list = []; }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.map((r) => {
+    const o = (r ?? {}) as Record<string, unknown>;
+    return { role: clip(o.role, 24), name: clip(o.name, 40) };
+  }).filter((r) => r.name);
+};
 const int = (v: unknown, min: number, max: number) => {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : null;
@@ -143,7 +155,7 @@ Deno.serve(async (req) => {
       if (req.method !== 'GET') return json(req, 405, { error: 'GET 으로 불러 주세요.' });
       if (!db) return json(req, 503, { error: '서버 설정이 아직 끝나지 않았습니다 (DB 연결 정보 없음).' });
       const token = shared[1];
-      const [c] = await db`select id, title, service_date, worship_type, leader, theme, notes, updated_at
+      const [c] = await db`select id, title, service_date, worship_type, leader, theme, notes, team_roles, updated_at
         from ${db(SCHEMA)}.contis where share_token = ${token} and is_shared = true limit 1`;
       if (!c) return json(req, 404, { error: '공유가 끝났거나 없는 콘티입니다.' });
       const rows = await db`select i.position, i.title, i.song_key, i.bpm, i.song_form, i.transition_note,
@@ -174,6 +186,7 @@ Deno.serve(async (req) => {
           title: c.title, service_date: c.service_date, worship_type: c.worship_type,
           leader: c.leader, theme: c.theme, notes: c.notes, updated_at: c.updated_at,
         },
+        team: teamOf(c.team_roles),
         items,
         sheet_count: items.filter((i) => i.sheet_url).length,
       });

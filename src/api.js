@@ -155,6 +155,7 @@ export async function duplicateConti(id) {
     leader: conti.leader,
     theme: conti.theme,
     notes: conti.notes,
+    team_roles: Array.isArray(conti.team_roles) ? conti.team_roles : [],
     is_shared: false,
   }).select().single();
   if (error) throw error;

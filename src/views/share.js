@@ -13,6 +13,7 @@ export async function render(app, token, seq, alive) {
   if (typeof alive === 'function' && !alive()) return;
   const c = data.conti ?? {};
   const items = data.items ?? [];
+  const team = Array.isArray(data.team) ? data.team.filter((r) => r && r.name) : [];
   const missingSheets = items.filter((it) => it.sheet_mime && !it.sheet_url).length;
   const title = c.title ?? '공유된 콘티';
   document.title = `${title} · 별무리학교`;
@@ -74,6 +75,11 @@ export async function render(app, token, seq, alive) {
         ${formTableHtml({ title, items })}
         <p class="small muted">곡 줄을 누르면 그 곡으로 내려갑니다. 인쇄하면 곡마다 한 페이지씩 나옵니다.</p>
       </div>
+
+      ${team.length ? `<div class="card share-team no-print">
+        <h3>${ICON.note} 팀원</h3>
+        <div class="share-team-rows">${team.map((r) => `<div class="team-line"><b>${esc(r.role ?? '')}</b><span>${esc(r.name)}</span></div>`).join('')}</div>
+      </div>` : ''}
 
       ${items.length ? songs : '<p class="muted">아직 담은 곡이 없습니다.</p>'}
 

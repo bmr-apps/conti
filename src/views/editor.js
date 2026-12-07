@@ -1,6 +1,8 @@
 // 콘티 편집기 — 곡 담기·순서·Key 이조·전환 멘트·AI 초안·공유
 import { S } from '../state.js';
-import { esc, ICON, openModal, closeModal, toast, fmtTime, dateInputValue, WORSHIP_TYPES } from '../ui.js';
+import { esc, ICON, openModal, closeModal, toast, copyText, fmtTime, dateInputValue, WORSHIP_TYPES } from '../ui.js';
+import { TEAM_PRESETS, normalizeTeam, filledTeam, buildAnnouncement, parseTeamText } from '../team.js';
+import { local } from '../store.js';
 import { KEYS, chordSet, keyChangeLabel, stepKey } from '../keys.js';
 import { FORM_CHIPS, addToken, removeLast, normalizeForm, formLineHtml, formTableHtml } from '../songform.js';
 import {
@@ -8,7 +10,7 @@ import {
 } from '../youtube.js';
 import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
-  createSong, updateSong, listSongs, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
+  createSong, updateSong, listSongs, listContis, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
   syncSongSheetToItems,
 } from '../api.js';
 
@@ -39,6 +41,7 @@ export async function render(app, rawId, seq, alive) {
           <div class="field field-wide"><label for="c-theme">주제·본문</label><textarea class="inp theme-inp" id="c-theme" rows="4" maxlength="500" placeholder="예: 시편 23편 · 선한 목자 되신 주">${esc(conti.theme ?? '')}</textarea></div>
         </div>
         <div class="row">
+          <button type="button" class="btn primary" id="go-announce">📋 안내문 복사</button>
           <button type="button" class="btn" id="go-print">${ICON.print} 인쇄·PDF</button>
           <button type="button" class="btn dark" id="go-stage">${ICON.play} 현장 모드</button>
           <button type="button" class="btn" id="dup">${ICON.copy} 복제</button>
@@ -53,6 +56,24 @@ export async function render(app, rawId, seq, alive) {
         </div>
         <div id="form-table"></div>
         <p class="small muted">이 표가 인쇄·PDF·공유 화면의 맨 위에 그대로 들어갑니다. 곡을 담거나 송폼을 고치면 바로 바뀝니다.</p>
+      </div>
+
+      <div class="card team-card" id="team-card">
+        <div class="panel-head">
+          <h3>${ICON.note} 팀원 배정</h3>
+          <button type="button" class="btn sm primary" id="team-copy">📋 안내문 복사</button>
+        </div>
+        <p class="small muted">역할과 이름을 적으면 안내문 맨 아래에 <b>인도: 조은길</b>처럼 한 줄씩 들어갑니다. 인도 줄은 위 인도자 칸과 함께 바뀌고, 복제하면 팀원도 함께 복사됩니다.</p>
+        <div class="team-rows" id="team-rows"></div>
+        <datalist id="team-role-list">${TEAM_PRESETS.map((r) => `<option value="${esc(r)}"></option>`).join('')}</datalist>
+        <div class="chips team-presets" id="team-presets" role="group" aria-label="역할 빠른 추가"></div>
+        <div class="row tight team-tools">
+          <button type="button" class="btn sm" id="team-add">+ 역할 추가</button>
+          <button type="button" class="btn sm" id="team-prev">직전 콘티에서 불러오기</button>
+          <button type="button" class="btn sm" id="team-paste">지난 안내문 붙여넣기</button>
+          <button type="button" class="btn sm" id="team-clear">비우기</button>
+          <span class="small muted" id="team-note" aria-live="polite"></span>
+        </div>
       </div>
 
       <div class="editor-grid">
@@ -158,6 +179,161 @@ export async function render(app, rawId, seq, alive) {
   bindField(document.getElementById('c-leader'), 'leader');
   bindField(document.getElementById('c-theme'), 'theme');
   bindField(document.getElementById('c-notes'), 'notes');
+
+  // ---------------------------------------------------------------- 팀원 배정
+  const teamRowsEl = document.getElementById('team-rows');
+  const teamPresetsEl = document.getElementById('team-presets');
+  const teamNoteEl = document.getElementById('team-note');
+  const leaderEl = document.getElementById('c-leader');
+  let leaderBefore = E.conti.leader ?? '';
+  let team = normalizeTeam(E.conti.team_roles);
+  // 예전 콘티처럼 팀원이 비어 있으면 인도자 칸의 이름을 '인도' 줄로 보여 준다
+  const leaderRow = () => team.findIndex((r) => r.role === '인도');
+  if (!team.length && leaderBefore) team.push({ role: '인도', name: leaderBefore });
+  else if (leaderRow() >= 0 && !team[leaderRow()].name && leaderBefore) team[leaderRow()].name = leaderBefore;
+
+  const paintTeamPresets = () => {
+    const used = new Set(team.map((r) => r.role));
+    teamPresetsEl.innerHTML = TEAM_PRESETS
+      .filter((r) => !used.has(r))
+      .map((r) => `<button type="button" data-team-preset="${esc(r)}">+ ${esc(r)}</button>`).join('');
+    const n = filledTeam(team).length;
+    teamNoteEl.textContent = team.length ? `${n}명 적힘` : '';
+  };
+  const saveTeam = () => {
+    // 화면의 빈 줄은 그대로 두고, 저장할 때만 빈 줄을 뺀다(빈 줄에 이름을 적는 도중 사라지지 않게)
+    E.conti.team_roles = normalizeTeam(team);
+    queue('conti', E.conti.id, { team_roles: E.conti.team_roles });
+    paintTeamPresets();
+  };
+  const syncLeaderField = (name) => {
+    if (!leaderEl) return;
+    const v = String(name ?? '').trim();
+    if (leaderEl.value === v) return;
+    leaderEl.value = v;
+    leaderBefore = v;
+    E.conti.leader = v || null;
+    queue('conti', E.conti.id, { leader: v || null });
+  };
+  function paintTeam() {
+    teamRowsEl.innerHTML = team.length
+      ? team.map((r, i) => `
+        <div class="team-row" data-row="${i}">
+          <input class="inp team-role" maxlength="24" value="${esc(r.role)}" placeholder="역할" list="team-role-list" aria-label="${i + 1}번째 역할">
+          <input class="inp team-name" maxlength="40" value="${esc(r.name)}" placeholder="이름" aria-label="${i + 1}번째 이름">
+          <button type="button" class="icon-btn" data-team-del aria-label="${i + 1}번째 팀원 지우기">${ICON.trash}</button>
+        </div>`).join('')
+      : `<p class="small muted team-empty">아직 팀원이 없습니다. 아래 역할 버튼을 누르거나 ‘지난 안내문 붙여넣기’로 한 번에 채울 수 있습니다.</p>`;
+    paintTeamPresets();
+  }
+  paintTeam();
+
+  teamRowsEl.addEventListener('input', (e) => {
+    const rowEl = e.target.closest('[data-row]');
+    if (!rowEl) return;
+    const i = Number(rowEl.dataset.row);
+    if (!team[i]) return;
+    if (e.target.classList.contains('team-role')) {
+      team[i].role = e.target.value;
+      saveTeam();
+      return;
+    }
+    if (e.target.classList.contains('team-name')) {
+      team[i].name = e.target.value;
+      if (team[i].role === '인도') syncLeaderField(team[i].name);
+      saveTeam();
+    }
+  });
+  teamRowsEl.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-team-del]');
+    if (!del) return;
+    const rowEl = del.closest('[data-row]');
+    team.splice(Number(rowEl.dataset.row), 1);
+    paintTeam();
+    saveTeam();
+  });
+  teamPresetsEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-team-preset]');
+    if (!b) return;
+    team.push({ role: b.dataset.teamPreset, name: '' });
+    paintTeam();
+    saveTeam();
+    teamRowsEl.querySelector(`[data-row="${team.length - 1}"] .team-name`)?.focus();
+  });
+  document.getElementById('team-add').addEventListener('click', () => {
+    team.push({ role: '', name: '' });
+    paintTeam();
+    saveTeam();
+    teamRowsEl.querySelector(`[data-row="${team.length - 1}"] .team-role`)?.focus();
+  });
+  document.getElementById('team-clear').addEventListener('click', () => {
+    if (!team.length) return;
+    if (!window.confirm('팀원 배정을 모두 지울까요? (안내문의 팀원 줄도 빠집니다)')) return;
+    team = [];
+    paintTeam();
+    saveTeam();
+  });
+  // 인도자 칸을 고치면 '인도' 줄 이름도 따라 바뀐다 (팀원이 직접 적은 이름은 건드리지 않는다)
+  leaderEl?.addEventListener('input', () => {
+    const v = leaderEl.value.trim();
+    const i = leaderRow();
+    if (i >= 0 && (!team[i].name || team[i].name === leaderBefore)) {
+      team[i].name = v;
+      const nameEl = teamRowsEl.querySelector(`[data-row="${i}"] .team-name`);
+      if (nameEl) nameEl.value = v;
+      saveTeam();
+    }
+    leaderBefore = v;
+  });
+  // 직전 콘티(팀원이 적힌 가장 최근 콘티)에서 팀원을 그대로 불러온다
+  document.getElementById('team-prev').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const list = await listContis();
+      const prev = list
+        .filter((c) => c.id !== E.conti.id && filledTeam(c.team_roles).length)
+        .sort((a, b) => String(b.service_date ?? '').localeCompare(String(a.service_date ?? '')) || b.id - a.id)[0];
+      if (!prev) { toast('팀원이 적힌 지난 콘티가 없습니다. 지난 안내문을 붙여넣어 채워 보세요.', 'err'); return; }
+      team = normalizeTeam(prev.team_roles);
+      paintTeam();
+      saveTeam();
+      toast(`‘${prev.title}’ 팀원 ${filledTeam(team).length}명을 불러왔습니다.`);
+    } catch (err) {
+      toast(`팀원을 불러오지 못했습니다: ${err.message}`, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  // 카톡으로 보냈던 지난 안내문의 '인도: 조은길' 줄들을 그대로 읽어 채운다
+  document.getElementById('team-paste').addEventListener('click', () => {
+    openModal('지난 안내문 붙여넣기', `
+      <p class="small muted">카톡·문자로 보냈던 안내문을 그대로 붙여넣으세요. ‘인도: 조은길’처럼 ‘역할: 이름’ 줄만 읽어 팀원 배정을 채웁니다.</p>
+      <textarea class="inp announce-ta" id="tp-text" rows="12" spellcheck="false" placeholder="인도: 조은길\nKey1: 심하영\n드럼: 박시우"></textarea>
+      <p class="small muted" id="tp-note"></p>
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>닫기</button><button type="button" class="btn primary" id="tp-apply">팀원 채우기</button>`,
+      onMount(root) {
+        const ta = root.querySelector('#tp-text');
+        const note = root.querySelector('#tp-note');
+        const preview = () => {
+          const found = parseTeamText(ta.value);
+          note.textContent = found.length ? `${found.map((r) => `${r.role}: ${r.name}`).join(' · ')}` : '아직 읽은 팀원 줄이 없습니다.';
+        };
+        ta.addEventListener('input', preview);
+        root.querySelector('#tp-apply').addEventListener('click', () => {
+          const found = parseTeamText(ta.value);
+          if (!found.length) { ta.focus(); toast('‘역할: 이름’ 줄을 찾지 못했습니다.', 'err'); return; }
+          team = found;
+          paintTeam();
+          saveTeam();
+          closeModal();
+          toast(`팀원 ${found.length}명을 채웠습니다.`);
+        });
+        ta.focus();
+      },
+    });
+  });
 
   // ---------------------------------------------------------------- 동작 버튼
   const go = async (hash) => { await flush(); location.hash = hash; };
@@ -300,6 +476,58 @@ export async function render(app, rawId, seq, alive) {
     renderKeyHelp();
   };
   paintItems();
+
+  // ---------------------------------------------------------------- 안내문 복사 (카톡·문자)
+  const shareWanted = () => local.get('announce-share', false) === true;
+  const canShareNow = () => Boolean(E.conti.is_shared && E.conti.share_token);
+  function announcementText(includeShare = shareWanted()) {
+    return buildAnnouncement({
+      title: document.getElementById('c-title')?.value ?? E.conti.title,
+      service_date: document.getElementById('c-date')?.value ?? E.conti.service_date,
+      items: E.items.map(viewItem),
+      team: filledTeam(team),
+      share_url: canShareNow() ? shareUrl(E.conti.share_token) : '',
+      include_share: Boolean(includeShare),
+    });
+  }
+  function openAnnouncement() {
+    const canShare = canShareNow();
+    const withShare = canShare && shareWanted();
+    openModal('📋 안내문 복사', `
+      <p class="small muted">카톡·문자에 그대로 붙여넣는 안내문입니다. 아래 글은 직접 고칠 수 있고, 고친 그대로 복사됩니다.</p>
+      <label class="switch"><input type="checkbox" id="an-share" ${withShare ? 'checked' : ''}${canShare ? '' : ' disabled'}> 공유 링크 포함</label>
+      <p class="small muted">${canShare ? '켜면 맨 아래에 팀원 공유 링크가 붙습니다(기억해 둡니다). 켜고 끄면 아래 글이 새로 만들어지니 고친 글은 먼저 복사해 두세요.' : '팀원 공유를 켜면 맨 아래에 공유 링크를 넣을 수 있습니다.'}</p>
+      <textarea class="inp announce-ta" id="an-text" rows="14" spellcheck="false" aria-label="안내문 미리보기">${esc(announcementText(withShare))}</textarea>
+      <p class="small muted" id="an-note" aria-live="polite"></p>
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>닫기</button><button type="button" class="btn primary" id="an-copy">📋 복사</button>`,
+      onMount(root) {
+        const ta = root.querySelector('#an-text');
+        const chk = root.querySelector('#an-share');
+        const note = root.querySelector('#an-note');
+        const count = () => {
+          const text = ta.value;
+          note.textContent = text.trim()
+            ? `${text.split('\n').length}줄 · ${text.length}자`
+            : '곡과 팀원을 먼저 담으면 안내문이 만들어집니다.';
+        };
+        count();
+        ta.addEventListener('input', count);
+        chk?.addEventListener('change', () => {
+          local.set('announce-share', chk.checked);
+          ta.value = announcementText(chk.checked);
+          count();
+        });
+        root.querySelector('#an-copy').addEventListener('click', async () => {
+          const ok = await copyText(ta.value);
+          if (ok) { toast('안내문을 복사했습니다. 카톡에 붙여넣으세요.'); closeModal(); }
+          else { ta.focus(); ta.select(); toast('복사하지 못했습니다. 글을 길게 눌러 직접 복사해 주세요.', 'err'); }
+        });
+      },
+    });
+  }
+  document.getElementById('go-announce').addEventListener('click', () => { void flush(); openAnnouncement(); });
+  document.getElementById('team-copy').addEventListener('click', () => { void flush(); openAnnouncement(); });
 
   // 접어 둔 '이조·메모'는 다시 그려도 펼친 상태를 기억한다 (toggle 은 버블하지 않아 capture 로 받는다)
   itemsEl.addEventListener('toggle', (e) => {
