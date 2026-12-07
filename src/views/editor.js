@@ -36,7 +36,7 @@ export async function render(app, rawId, seq, alive) {
           <div class="field"><label for="c-type">예배 종류</label>
             <select class="inp" id="c-type">${WORSHIP_TYPES.map((t) => `<option value="${esc(t)}"${t === conti.worship_type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
           <div class="field"><label for="c-leader">인도자</label><input class="inp" id="c-leader" maxlength="40" value="${esc(conti.leader ?? '')}"></div>
-          <div class="field"><label for="c-theme">주제·본문</label><input class="inp" id="c-theme" maxlength="160" value="${esc(conti.theme ?? '')}"></div>
+          <div class="field field-wide"><label for="c-theme">주제·본문</label><textarea class="inp theme-inp" id="c-theme" rows="4" maxlength="500" placeholder="예: 시편 23편 · 선한 목자 되신 주">${esc(conti.theme ?? '')}</textarea></div>
         </div>
         <div class="row">
           <button type="button" class="btn" id="go-print">${ICON.print} 인쇄·PDF</button>
@@ -135,14 +135,22 @@ export async function render(app, rawId, seq, alive) {
   window.addEventListener('hashchange', () => { if (pending.size) flush(); }, { once: true });
 
   // ---------------------------------------------------------------- 머리글 저장
+  // 여러 줄 입력칸: 쓴 만큼 높아져 본문이 잘리지 않는다(손으로도 늘릴 수 있음 — resize: vertical).
+  const autoGrow = (el) => {
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
+  };
   const bindField = (el, key) => {
     el.addEventListener('input', () => {
       const v = el.value;
+      if (el.classList.contains('theme-inp')) autoGrow(el);
       queue('conti', E.conti.id, { [key]: v === '' ? null : v });
       // 콘티 제목은 맨 위 요약 표 첫 줄에 바로 반영
       if (key === 'title') { E.conti.title = v; paintFormTable(); }
     });
     el.addEventListener('change', () => flush());
+    if (el.classList.contains('theme-inp')) autoGrow(el);
   };
   bindField(document.getElementById('c-title'), 'title');
   bindField(document.getElementById('c-date'), 'service_date');
@@ -832,7 +840,7 @@ export async function render(app, rawId, seq, alive) {
   aiCard.innerHTML = `
     <h3>${ICON.spark} AI 선곡 초안</h3>
     <div class="field"><label for="ai-theme">예배 주제·본문 *</label>
-      <input class="inp" id="ai-theme" maxlength="200" value="${esc([conti.theme, conti.title].filter(Boolean).join(' · '))}" placeholder="예: 새학기 시작 채플, 감사와 도전"></div>
+      <textarea class="inp ai-theme-inp" id="ai-theme" rows="3" maxlength="600" placeholder="예: 새학기 시작 채플, 감사와 도전">${esc([conti.theme, conti.title].filter(Boolean).join(' · '))}</textarea></div>
     <div class="row">
       <div class="field grow"><label for="ai-mood">분위기</label><input class="inp" id="ai-mood" maxlength="60" placeholder="차분하고 따뜻하게"></div>
       <div class="field"><label for="ai-min">소요(분)</label><input class="inp bpm-inp" id="ai-min" type="number" min="5" max="120" value="20"></div>
@@ -840,6 +848,9 @@ export async function render(app, rawId, seq, alive) {
     </div>
     <button type="button" class="btn primary" id="ai-run">${ICON.spark} 초안 받기</button>
     <div id="ai-out"></div>`;
+  const aiThemeEl = aiCard.querySelector('#ai-theme');
+  aiThemeEl.addEventListener('input', () => autoGrow(aiThemeEl));
+  autoGrow(aiThemeEl);
   const aiOut = aiCard.querySelector('#ai-out');
   aiCard.querySelector('#ai-run').addEventListener('click', async (e) => {
     const theme = aiCard.querySelector('#ai-theme').value.trim();
