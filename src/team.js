@@ -24,6 +24,39 @@ export function normalizeTeam(value) {
     .filter((r) => r.role || r.name);
 }
 
+/** 프리셋 이름 다듬기 — 앞뒤 공백을 지우고 40자까지만 */
+export function presetName(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+/**
+ * 자주 쓰는 이름 모음 — 저장한 팀 프리셋과 지난 콘티의 팀원에서 역할별 이름을 모은다.
+ * 앞에 온 것이 먼저 나온다(최근 콘티 → 오래된 콘티 → 프리셋).
+ * @returns {Map<string, string[]>} 역할(소문자) → 이름 목록
+ */
+export function collectTeamNames({ presets = [], contis = [] } = {}) {
+  const map = new Map();
+  const put = (role, name) => {
+    const key = String(role ?? '').trim().toLowerCase();
+    const value = String(name ?? '').trim();
+    if (!key || !value) return;
+    const list = map.get(key) ?? [];
+    if (!list.includes(value)) list.push(value);
+    map.set(key, list);
+  };
+  for (const conti of contis) for (const row of normalizeTeam(conti?.team_roles)) put(row.role, row.name);
+  for (const preset of presets) for (const row of normalizeTeam(preset?.roles)) put(row.role, row.name);
+  return map;
+}
+
+/** 역할별로 자주 쓰는 이름 (현재 줄에 이미 적힌 이름·다른 줄 이름은 뺀다) */
+export function namesForRole(index, role, { exclude = [], limit = 6 } = {}) {
+  const key = String(role ?? '').trim().toLowerCase();
+  if (!key) return [];
+  const skip = new Set(exclude.map((n) => String(n ?? '').trim()).filter(Boolean));
+  return (index?.get(key) ?? []).filter((n) => !skip.has(n)).slice(0, limit);
+}
+
 /** '인도: 조은길' / 역할 없이 이름만 있으면 이름만 */
 export function teamLine(row) {
   const role = String(row?.role ?? '').trim();

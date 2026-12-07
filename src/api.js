@@ -74,6 +74,31 @@ export async function syncSongSheetToItems(songId, sheet, { exceptItemId = null 
   return n;
 }
 
+// ------------------------------------------------------------ 팀 프리셋
+/** 저장해 둔 팀 프리셋 — 최근에 고친 것이 먼저 온다 */
+export async function listTeamPresets() {
+  const { data, error } = await supabase.from('team_presets').select('*').order('updated_at', { ascending: false });
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function createTeamPreset({ name, roles }) {
+  const { data, error } = await supabase.from('team_presets').insert({ name, roles }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateTeamPreset(id, patch) {
+  const { data, error } = await supabase.from('team_presets').update(patch).eq('id', id).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteTeamPreset(id) {
+  const { error } = await supabase.from('team_presets').delete().eq('id', id);
+  if (error) throw error;
+}
+
 // ------------------------------------------------------------------ 콘티
 export async function listContis() {
   const { data, error } = await supabase.from('contis').select('*').order('service_date', { ascending: false });

@@ -1,7 +1,10 @@
 // 콘티 편집기 — 곡 담기·순서·Key 이조·전환 멘트·AI 초안·공유
 import { S } from '../state.js';
 import { esc, ICON, openModal, closeModal, toast, copyText, fmtTime, dateInputValue, WORSHIP_TYPES } from '../ui.js';
-import { TEAM_PRESETS, normalizeTeam, filledTeam, buildAnnouncement, parseTeamText } from '../team.js';
+import {
+  TEAM_PRESETS, normalizeTeam, filledTeam, teamLine, buildAnnouncement, parseTeamText,
+  collectTeamNames, namesForRole, presetName,
+} from '../team.js';
 import { local } from '../store.js';
 import { KEYS, chordSet, keyChangeLabel, stepKey } from '../keys.js';
 import { FORM_CHIPS, addToken, removeLast, normalizeForm, formLineHtml, formTableHtml } from '../songform.js';
@@ -12,6 +15,7 @@ import {
   getConti, getItems, updateConti, deleteConti, duplicateConti, addItem, updateItem, deleteItem, saveOrder,
   createSong, updateSong, listSongs, listContis, sheetUrl, uploadSheet, shareSheetUrl, newShareToken, shareUrl, aiDraft, youtubeAnalyze,
   syncSongSheetToItems,
+  listTeamPresets, createTeamPreset, updateTeamPreset, deleteTeamPreset,
 } from '../api.js';
 
 const E = { conti: null, items: [], songs: [], seq: 0, folds: new Set() };
@@ -63,11 +67,14 @@ export async function render(app, rawId, seq, alive) {
           <h3>${ICON.note} 팀원 배정</h3>
           <button type="button" class="btn sm primary" id="team-copy">📋 안내문 복사</button>
         </div>
-        <p class="small muted">역할과 이름을 적으면 안내문 맨 아래에 <b>인도: 조은길</b>처럼 한 줄씩 들어갑니다. 인도 줄은 위 인도자 칸과 함께 바뀌고, 복제하면 팀원도 함께 복사됩니다.</p>
+        <p class="small muted">역할과 이름을 적으면 안내문 맨 아래에 <b>인도: 조은길</b>처럼 한 줄씩 들어갑니다. 인도 줄은 위 인도자 칸과 함께 바뀌고, 복제하면 팀원도 함께 복사됩니다. 자주 쓰는 팀은 <b>💾 팀 프리셋 저장</b>으로 저장해 두고 다음 콘티에서 불러오세요.</p>
         <div class="team-rows" id="team-rows"></div>
         <datalist id="team-role-list">${TEAM_PRESETS.map((r) => `<option value="${esc(r)}"></option>`).join('')}</datalist>
+        <datalist id="team-name-list"></datalist>
         <div class="chips team-presets" id="team-presets" role="group" aria-label="역할 빠른 추가"></div>
         <div class="row tight team-tools">
+          <button type="button" class="btn sm" id="team-save-preset">💾 팀 프리셋 저장</button>
+          <button type="button" class="btn sm" id="team-load-preset">📂 팀 프리셋 불러오기</button>
           <button type="button" class="btn sm" id="team-add">+ 역할 추가</button>
           <button type="button" class="btn sm" id="team-prev">직전 콘티에서 불러오기</button>
           <button type="button" class="btn sm" id="team-paste">지난 안내문 붙여넣기</button>
@@ -192,13 +199,80 @@ export async function render(app, rawId, seq, alive) {
   if (!team.length && leaderBefore) team.push({ role: '인도', name: leaderBefore });
   else if (leaderRow() >= 0 && !team[leaderRow()].name && leaderBefore) team[leaderRow()].name = leaderBefore;
 
+  // ---------------------------------------------------------------- 팀 프리셋 (DB 에 저장)
+  let presets = [];            // 저장해 둔 팀 프리셋 (최근 고친 것 먼저)
+  let nameIndex = new Map();   // 역할 → 자주 쓰는 이름 (프리셋 + 지난 콘티)
+  const presetById = (id) => presets.find((p) => Number(p.id) === Number(id));
+  const teamSummary = (roles) => {
+    const rows = filledTeam(roles);
+    return rows.length ? rows.map(teamLine).join(' · ') : '이름이 적힌 팀원이 없습니다.';
+  };
+
   const paintTeamPresets = () => {
     const used = new Set(team.map((r) => r.role));
     teamPresetsEl.innerHTML = TEAM_PRESETS
       .filter((r) => !used.has(r))
       .map((r) => `<button type="button" data-team-preset="${esc(r)}">+ ${esc(r)}</button>`).join('');
-    const n = filledTeam(team).length;
-    teamNoteEl.textContent = team.length ? `${n}명 적힘` : '';
+    const bits = [];
+    if (team.length) bits.push(`${filledTeam(team).length}명 적힘`);
+    if (presets.length) bits.push(`프리셋 ${presets.length}개`);
+    teamNoteEl.textContent = bits.join(' · ');
+  };
+
+  const nameListEl = document.getElementById('team-name-list');
+  const paintNameList = () => {
+    if (!nameListEl) return;
+    const all = [...new Set([...nameIndex.values()].flat())].sort((a, b) => a.localeCompare(b, 'ko'));
+    nameListEl.innerHTML = all.map((n) => `<option value="${esc(n)}"></option>`).join('');
+  };
+  /** 역할 칸 아래에 띄우는 ‘자주 쓰는 이름’ — 지금 팀에 적힌 이름은 뺀다 */
+  const suggestionsFor = (i) => namesForRole(nameIndex, team[i]?.role, { exclude: team.map((r) => r.name) });
+  function paintNameSugg() {
+    teamRowsEl.querySelectorAll('[data-name-sugg]').forEach((box) => {
+      const i = Number(box.closest('[data-row]')?.dataset.row);
+      if (!Number.isFinite(i)) { box.innerHTML = ''; return; }
+      const list = suggestionsFor(i);
+      box.innerHTML = list.length
+        ? `<span class="small muted">자주 쓰는 이름</span>${list.map((n) => `<button type="button" data-name-pick="${esc(n)}">${esc(n)}</button>`).join('')}`
+        : '';
+    });
+  }
+
+  async function loadPresets() {
+    try {
+      presets = await listTeamPresets();
+    } catch {
+      presets = []; // 표가 아직 없거나 잠깐 실패해도 팀원 배정은 그대로 쓴다
+    }
+    // 방금 저장·수정한 프리셋의 이름도 ‘자주 쓰는 이름’ 칩에 바로 반영한다
+    for (const [role, names] of collectTeamNames({ presets })) {
+      const cur = nameIndex.get(role) ?? [];
+      for (const n of names) if (!cur.includes(n)) cur.push(n);
+      nameIndex.set(role, cur);
+    }
+    paintTeamPresets();
+    paintNameList();
+    paintNameSugg();
+    return presets;
+  }
+  async function loadNameIndex() {
+    try {
+      const contis = await listContis();
+      const recent = contis
+        .filter((c) => c.id !== E.conti.id)
+        .sort((a, b) => String(b.service_date ?? '').localeCompare(String(a.service_date ?? '')) || b.id - a.id);
+      nameIndex = collectTeamNames({ presets, contis: recent });
+      paintNameList();
+      paintNameSugg();
+    } catch { /* 지난 콘티를 못 읽어도 팀원 배정은 그대로 쓴다 */ }
+  }
+  /** 팀 구성을 통째로 바꿔 저장하고, 인도 이름은 위 인도자 칸에도 맞춘다 */
+  const applyTeam = (next) => {
+    team = normalizeTeam(next);
+    paintTeam();
+    saveTeam();
+    const lead = team.find((r) => r.role === '인도')?.name;
+    if (lead) syncLeaderField(lead);
   };
   const saveTeam = () => {
     // 화면의 빈 줄은 그대로 두고, 저장할 때만 빈 줄을 뺀다(빈 줄에 이름을 적는 도중 사라지지 않게)
@@ -220,11 +294,13 @@ export async function render(app, rawId, seq, alive) {
       ? team.map((r, i) => `
         <div class="team-row" data-row="${i}">
           <input class="inp team-role" maxlength="24" value="${esc(r.role)}" placeholder="역할" list="team-role-list" aria-label="${i + 1}번째 역할">
-          <input class="inp team-name" maxlength="40" value="${esc(r.name)}" placeholder="이름" aria-label="${i + 1}번째 이름">
+          <input class="inp team-name" maxlength="40" value="${esc(r.name)}" placeholder="이름" list="team-name-list" aria-label="${i + 1}번째 이름">
           <button type="button" class="icon-btn" data-team-del aria-label="${i + 1}번째 팀원 지우기">${ICON.trash}</button>
+          <div class="team-name-sugg" data-name-sugg></div>
         </div>`).join('')
-      : `<p class="small muted team-empty">아직 팀원이 없습니다. 아래 역할 버튼을 누르거나 ‘지난 안내문 붙여넣기’로 한 번에 채울 수 있습니다.</p>`;
+      : `<p class="small muted team-empty">아직 팀원이 없습니다. 아래 역할 버튼을 누르거나 ‘지난 안내문 붙여넣기’, <b>📂 팀 프리셋 불러오기</b>로 한 번에 채울 수 있습니다.</p>`;
     paintTeamPresets();
+    paintNameSugg();
   }
   paintTeam();
 
@@ -236,15 +312,30 @@ export async function render(app, rawId, seq, alive) {
     if (e.target.classList.contains('team-role')) {
       team[i].role = e.target.value;
       saveTeam();
+      paintNameSugg();
       return;
     }
     if (e.target.classList.contains('team-name')) {
       team[i].name = e.target.value;
       if (team[i].role === '인도') syncLeaderField(team[i].name);
       saveTeam();
+      paintNameSugg();
     }
   });
   teamRowsEl.addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-name-pick]');
+    if (pick) {
+      const rowEl = pick.closest('[data-row]');
+      const i = Number(rowEl?.dataset.row);
+      if (!team[i]) return;
+      team[i].name = pick.dataset.namePick;
+      const nameEl = rowEl.querySelector('.team-name');
+      if (nameEl) nameEl.value = team[i].name;
+      if (team[i].role === '인도') syncLeaderField(team[i].name);
+      saveTeam();
+      paintNameSugg();
+      return;
+    }
     const del = e.target.closest('[data-team-del]');
     if (!del) return;
     const rowEl = del.closest('[data-row]');
@@ -334,6 +425,209 @@ export async function render(app, rawId, seq, alive) {
       },
     });
   });
+
+  // ---------------------------------------------------------------- 팀 프리셋 저장·불러오기
+  const presetRowsHtml = (list) => list.map((p) => {
+    const rows = filledTeam(p.roles);
+    const when = String(p.updated_at ?? '').slice(0, 10);
+    return `<div class="preset-row" data-preset="${p.id}">
+      <div class="preset-main">
+        <b class="preset-name">${esc(p.name)}</b>
+        <span class="small muted">${rows.length}명${when ? ` · ${esc(when)}` : ''}</span>
+        <span class="small preset-summary">${esc(teamSummary(rows))}</span>
+      </div>
+      <div class="row tight preset-acts">
+        <button type="button" class="btn sm primary" data-load="${p.id}">불러오기</button>
+        <button type="button" class="btn sm" data-rename="${p.id}" title="프리셋 이름 바꾸기">이름</button>
+        <button type="button" class="btn sm danger" data-del-preset="${p.id}" aria-label="${esc(p.name)} 프리셋 지우기">${ICON.trash}</button>
+      </div>
+    </div>`;
+  }).join('');
+  const presetListHtml = (list) => (list.length
+    ? presetRowsHtml(list)
+    : `<div class="preset-empty empty"><b>아직 저장한 팀 프리셋이 없습니다</b><p>팀원 카드에서 <b>💾 팀 프리셋 저장</b>을 눌러 지금 팀을 저장해 보세요.</p></div>`);
+
+  function openSavePreset() {
+    const rows = filledTeam(team);
+    if (!rows.length) {
+      toast('먼저 팀원 이름을 적어 주세요.', 'err');
+      teamRowsEl.querySelector('.team-name')?.focus();
+      return;
+    }
+    const same = presets.find((p) => JSON.stringify(filledTeam(p.roles)) === JSON.stringify(rows));
+    openModal('💾 팀 프리셋 저장', `
+      <p class="small muted">지금 적힌 팀원 ${rows.length}명을 이름을 붙여 저장합니다. 다음 콘티에서 <b>📂 팀 프리셋 불러오기</b>로 한 번에 채웁니다.</p>
+      <div class="field"><label for="tps-name">프리셋 이름</label>
+        <input class="inp" id="tps-name" maxlength="40" placeholder="예: 주일 예배 기본팀" value="${esc(same?.name ?? '')}">
+      </div>
+      <div class="preset-preview" aria-label="저장할 팀원">${rows.map((r) => `<span class="chip">${esc(teamLine(r))}</span>`).join('')}</div>
+      <p class="small muted" id="tps-note" aria-live="polite"></p>
+      ${presets.length ? `<div class="preset-overwrite">
+        <p class="small muted">또는 저장해 둔 프리셋을 지금 팀으로 덮어쓰기:</p>
+        ${presets.map((p) => `<div class="preset-overwrite-row">
+          <span class="grow"><b>${esc(p.name)}</b> <span class="small muted">${filledTeam(p.roles).length}명</span></span>
+          <button type="button" class="btn sm" data-overwrite="${p.id}">덮어쓰기</button>
+        </div>`).join('')}
+      </div>` : ''}
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>닫기</button><button type="button" class="btn primary" id="tps-save">저장</button>`,
+      onMount(root) {
+        const nameEl = root.querySelector('#tps-name');
+        const note = root.querySelector('#tps-note');
+        const btn = root.querySelector('#tps-save');
+        const check = () => {
+          const name = presetName(nameEl.value);
+          const dup = presets.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+          note.textContent = !name ? '이름을 적어 주세요.' : dup ? `‘${dup.name}’ 프리셋이 이미 있습니다. 저장하면 덮어씁니다.` : '';
+          btn.disabled = !name;
+        };
+        nameEl.addEventListener('input', check);
+        check();
+        nameEl.focus();
+        nameEl.select?.();
+        btn.addEventListener('click', async () => {
+          const name = presetName(nameEl.value);
+          if (!name) { nameEl.focus(); return; }
+          const dup = presets.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+          if (dup && !window.confirm(`‘${dup.name}’ 프리셋이 이미 있습니다. 지금 팀 구성 ${rows.length}명으로 덮어쓸까요?`)) return;
+          btn.disabled = true;
+          try {
+            if (dup) await updateTeamPreset(dup.id, { name, roles: rows });
+            else await createTeamPreset({ name, roles: rows });
+            await loadPresets();
+            closeModal();
+            toast(dup ? `‘${name}’ 프리셋을 덮어썼습니다.` : `‘${name}’ 프리셋을 저장했습니다.`);
+          } catch (err) {
+            btn.disabled = false;
+            toast(`저장하지 못했습니다: ${err.message}`, 'err');
+          }
+        });
+        root.querySelectorAll('[data-overwrite]').forEach((b) => b.addEventListener('click', async () => {
+          const p = presetById(b.dataset.overwrite);
+          if (!p) return;
+          if (!window.confirm(`‘${p.name}’ 프리셋을 지금 팀 구성 ${rows.length}명으로 덮어쓸까요?`)) return;
+          b.disabled = true;
+          try {
+            await updateTeamPreset(p.id, { roles: rows });
+            await loadPresets();
+            closeModal();
+            toast(`‘${p.name}’ 프리셋을 지금 팀으로 덮어썼습니다.`);
+          } catch (err) {
+            b.disabled = false;
+            toast(`덮어쓰지 못했습니다: ${err.message}`, 'err');
+          }
+        }));
+      },
+    });
+  }
+
+  function openLoadPreset() {
+    const current = filledTeam(team);
+    openModal('📂 팀 프리셋 불러오기', `
+      <p class="small muted">저장해 둔 팀 구성을 누르면 지금 콘티의 팀원 배정이 그 구성으로 바뀝니다. 이름을 바꾸거나 지울 수도 있습니다.</p>
+      <div class="preset-list" id="tpl-list">${presetListHtml(presets)}</div>
+    `, {
+      footer: `<button type="button" class="btn" data-modal-close>닫기</button>`,
+      onMount(root) {
+        const listEl = root.querySelector('#tpl-list');
+        const render = () => { listEl.innerHTML = presetListHtml(presets); };
+        listEl.addEventListener('click', async (e) => {
+          const load = e.target.closest('[data-load]');
+          if (load) {
+            const p = presetById(load.dataset.load);
+            if (!p) return;
+            const next = normalizeTeam(p.roles);
+            if (!filledTeam(next).length) { toast(`‘${p.name}’ 프리셋에 이름이 없습니다.`, 'err'); return; }
+            if (JSON.stringify(filledTeam(next)) === JSON.stringify(current)) {
+              closeModal();
+              toast(`이미 ‘${p.name}’ 팀입니다.`);
+              return;
+            }
+            if (current.length && !window.confirm(`지금 적힌 팀원 ${current.length}명을 ‘${p.name}’ ${filledTeam(next).length}명으로 바꿀까요?`)) return;
+            load.disabled = true;
+            applyTeam(next);
+            closeModal();
+            toast(`‘${p.name}’ 팀 ${filledTeam(next).length}명을 불러왔습니다.`);
+            return;
+          }
+
+          const rename = e.target.closest('[data-rename]');
+          if (rename) {
+            const row = rename.closest('[data-preset]');
+            const p = presetById(row?.dataset.preset);
+            if (!p) return;
+            row.innerHTML = `
+              <div class="preset-main"><input class="inp" maxlength="40" value="${esc(p.name)}" aria-label="프리셋 이름"></div>
+              <div class="row tight preset-acts">
+                <button type="button" class="btn sm primary" data-save-name>저장</button>
+                <button type="button" class="btn sm" data-cancel-name>취소</button>
+              </div>`;
+            const input = row.querySelector('input');
+            input.focus();
+            input.select();
+            const save = async () => {
+              const name = presetName(input.value);
+              if (!name) { input.focus(); return; }
+              if (presets.some((x) => Number(x.id) !== Number(p.id) && x.name.trim().toLowerCase() === name.toLowerCase())) {
+                toast('같은 이름의 프리셋이 이미 있습니다.', 'err');
+                input.focus();
+                return;
+              }
+              const saveBtn = row.querySelector('[data-save-name]');
+              saveBtn.disabled = true;
+              try {
+                await updateTeamPreset(p.id, { name });
+                await loadPresets();
+                render();
+                toast(`이름을 ‘${name}’(으)로 바꿨습니다.`);
+              } catch (err) {
+                saveBtn.disabled = false;
+                toast(`이름을 바꾸지 못했습니다: ${err.message}`, 'err');
+              }
+            };
+            row.querySelector('[data-cancel-name]').addEventListener('click', render);
+            row.querySelector('[data-save-name]').addEventListener('click', save);
+            input.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Enter') { ev.preventDefault(); void save(); }
+              if (ev.key === 'Escape') { ev.stopPropagation(); render(); }
+            });
+            return;
+          }
+
+          const del = e.target.closest('[data-del-preset]');
+          if (del) {
+            const p = presetById(del.dataset.delPreset);
+            if (!p) return;
+            if (!window.confirm(`‘${p.name}’ 프리셋을 지울까요? (콘티의 팀원 배정은 그대로입니다)`)) return;
+            del.disabled = true;
+            try {
+              await deleteTeamPreset(p.id);
+              await loadPresets();
+              render();
+              toast(`‘${p.name}’ 프리셋을 지웠습니다.`);
+            } catch (err) {
+              del.disabled = false;
+              toast(`지우지 못했습니다: ${err.message}`, 'err');
+            }
+          }
+        });
+      },
+    });
+  }
+
+  document.getElementById('team-save-preset').addEventListener('click', async () => {
+    const btn = document.getElementById('team-save-preset');
+    btn.disabled = true;
+    try { await loadPresets(); } finally { btn.disabled = false; }
+    openSavePreset();
+  });
+  document.getElementById('team-load-preset').addEventListener('click', async () => {
+    const btn = document.getElementById('team-load-preset');
+    btn.disabled = true;
+    try { await loadPresets(); } finally { btn.disabled = false; }
+    openLoadPreset();
+  });
+  void (async () => { await loadPresets(); await loadNameIndex(); })();
 
   // ---------------------------------------------------------------- 동작 버튼
   const go = async (hash) => { await flush(); location.hash = hash; };
