@@ -100,6 +100,12 @@ cd supabase/functions && deno check */index.ts
   - 복제한 콘티에 팀원 배정도 함께 복사, 공유 뷰 `#/share/<token>`에 팀원 카드(인쇄에서는 숨김)
   - 데스크톱·모바일 가로 넘침 0, 콘솔·페이지 오류 0
   - 캡처: `browser/conti-v6-team-card.png`, `conti-v6-team-mobile.png`, `conti-v6-announce-desktop.png`, `conti-v6-announce-mobile.png`, `conti-v6-announce-share.png`, `conti-v6-editor-desktop.png`
+- **실서버(배포본) v6** — `https://apps.bmrschool.net/conti/#/conti/1` 에서 확인:
+  - Actions: DB 반영 `20261207120000_conti_team_roles.sql … 1개 적용했습니다`, `GitHub Pages 배포`·`공용 주소 점검` success, `conti-fn` v8→v9 배포(`/health` 200)
+  - 실제 로그인 상태: 머리글과 팀원 카드에 `📋 안내문 복사`, 팀원 카드에 인도자 `조은길`이 `인도` 줄로 기본 표시
+  - `📋 안내문 복사` → `별무리 교회 주일 예배 26.12.13.` + 3곡 `A 주 안에서 이기네 : …` + 유튜브 3개 + 빈 줄 + `인도: 조은길` (제목에 `26.12.13.` 날짜가 있어 날짜를 겹쳐 쓰지 않음), 복사 성공 토스트
+  - 배포 번들(`index-CGRuv3s7.js`·`index-YIo-suqM.css`) + 모의 세션(실제 CSP)으로 데스크톱·모바일(390) **29항목 통과**: 팀원 Key1 추가·자동 저장 PATCH, 안내문 동일 형식, 클립보드 내용, 가로 넘침 0, 콘솔 오류 0 — 실서버 DB에는 쓰지 않음(모의 REST)
+  - 캡처: `browser/conti-v6-live-announce-desktop-*.png`, `conti-v6-live-announce-mobile.png`, `conti-v6-live-team-desktop.png`, `conti-v6-live-team-mobile.png`
 
 - **v4 (악보·송폼 연동 + 인쇄 레이아웃)** — 로컬 빌드 + 모의 세션 E2E **160항목 통과**:
   - 곡 보관함 `기본 송폼` 입력·빠른 버튼·곡 카드 표시, 콘티에 담을 때 송폼 자동 입력, 곡 카드 `보관함에 송폼 저장` → 보관함 반영
