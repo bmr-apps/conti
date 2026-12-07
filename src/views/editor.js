@@ -70,7 +70,6 @@ export async function render(app, rawId, seq, alive) {
         <p class="small muted">역할과 이름을 적으면 안내문 맨 아래에 <b>인도: 조은길</b>처럼 한 줄씩 들어갑니다. 인도 줄은 위 인도자 칸과 함께 바뀌고, 복제하면 팀원도 함께 복사됩니다. 자주 쓰는 팀은 <b>💾 팀 프리셋 저장</b>으로 저장해 두고 다음 콘티에서 불러오세요.</p>
         <div class="team-rows" id="team-rows"></div>
         <datalist id="team-role-list">${TEAM_PRESETS.map((r) => `<option value="${esc(r)}"></option>`).join('')}</datalist>
-        <datalist id="team-name-list"></datalist>
         <div class="chips team-presets" id="team-presets" role="group" aria-label="역할 빠른 추가"></div>
         <div class="row tight team-tools">
           <button type="button" class="btn sm" id="team-save-preset">💾 팀 프리셋 저장</button>
@@ -219,12 +218,6 @@ export async function render(app, rawId, seq, alive) {
     teamNoteEl.textContent = bits.join(' · ');
   };
 
-  const nameListEl = document.getElementById('team-name-list');
-  const paintNameList = () => {
-    if (!nameListEl) return;
-    const all = [...new Set([...nameIndex.values()].flat())].sort((a, b) => a.localeCompare(b, 'ko'));
-    nameListEl.innerHTML = all.map((n) => `<option value="${esc(n)}"></option>`).join('');
-  };
   /** 역할 칸 아래에 띄우는 ‘자주 쓰는 이름’ — 지금 팀에 적힌 이름은 뺀다 */
   const suggestionsFor = (i) => namesForRole(nameIndex, team[i]?.role, { exclude: team.map((r) => r.name) });
   function paintNameSugg() {
@@ -251,7 +244,6 @@ export async function render(app, rawId, seq, alive) {
       nameIndex.set(role, cur);
     }
     paintTeamPresets();
-    paintNameList();
     paintNameSugg();
     return presets;
   }
@@ -262,7 +254,6 @@ export async function render(app, rawId, seq, alive) {
         .filter((c) => c.id !== E.conti.id)
         .sort((a, b) => String(b.service_date ?? '').localeCompare(String(a.service_date ?? '')) || b.id - a.id);
       nameIndex = collectTeamNames({ presets, contis: recent });
-      paintNameList();
       paintNameSugg();
     } catch { /* 지난 콘티를 못 읽어도 팀원 배정은 그대로 쓴다 */ }
   }
@@ -294,7 +285,7 @@ export async function render(app, rawId, seq, alive) {
       ? team.map((r, i) => `
         <div class="team-row" data-row="${i}">
           <input class="inp team-role" maxlength="24" value="${esc(r.role)}" placeholder="역할" list="team-role-list" aria-label="${i + 1}번째 역할">
-          <input class="inp team-name" maxlength="40" value="${esc(r.name)}" placeholder="이름" list="team-name-list" aria-label="${i + 1}번째 이름">
+          <input class="inp team-name" maxlength="40" value="${esc(r.name)}" placeholder="이름" aria-label="${i + 1}번째 이름">
           <button type="button" class="icon-btn" data-team-del aria-label="${i + 1}번째 팀원 지우기">${ICON.trash}</button>
           <div class="team-name-sugg" data-name-sugg></div>
         </div>`).join('')
