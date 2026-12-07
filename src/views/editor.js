@@ -425,13 +425,13 @@ export async function render(app, rawId, seq, alive) {
       <div class="preset-main">
         <b class="preset-name">${esc(p.name)}</b>
         <span class="small muted">${rows.length}명${when ? ` · ${esc(when)}` : ''}</span>
-        <span class="small preset-summary">${esc(teamSummary(rows))}</span>
       </div>
       <div class="row tight preset-acts">
         <button type="button" class="btn sm primary" data-load="${p.id}">불러오기</button>
         <button type="button" class="btn sm" data-rename="${p.id}" title="프리셋 이름 바꾸기">이름</button>
         <button type="button" class="btn sm danger" data-del-preset="${p.id}" aria-label="${esc(p.name)} 프리셋 지우기">${ICON.trash}</button>
       </div>
+      <span class="small preset-summary">${esc(teamSummary(rows))}</span>
     </div>`;
   }).join('');
   const presetListHtml = (list) => (list.length
